@@ -7,6 +7,7 @@
 # above-listed licenses.
 
 load("@prelude//:prelude_rule.bzl", "make_rules")
+load("@prelude//cxx/modules:rules.bzl", cxx_module_spec = "cxx_module", cxx_module_binary_spec = "cxx_module_binary")
 load(":bitcode.bzl", llvm_link_bitcode_spec = "llvm_link_bitcode")
 load(
     ":cxx.bzl",
@@ -28,6 +29,8 @@ specs = {
     "cxx_flags": cxx_flags_spec,
     "cxx_genrule": cxx_genrule_spec,
     "cxx_library": cxx_library_spec,
+    "cxx_module": cxx_module_spec,
+    "cxx_module_binary": cxx_module_binary_spec,
     "cxx_precompiled_header": cxx_precompiled_header_spec,
     "cxx_test": cxx_test_spec,
     "cxx_toolchain": cxx_toolchain_spec,
