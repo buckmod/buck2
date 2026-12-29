@@ -18,7 +18,11 @@ consult local macro definitions and `./buck2 <command> --help`.
 Create a [Buckmod workspace](references/workspace.md#buckmod-workspaces)
 with Copier from `gh:buckmod/buck2-cpp-starter`. Review the selected
 revision before allowing it to run initialization tasks.
-The default pins Git cells. Check `MODULE.bzl` and the committed
+Use the executable `buck2` asset from a [fork release](https://github.com/buckmod/buck2/releases)
+to update the project launcher. Check `./buck2 --version` and `./buck2 mod check`
+and commit the launcher with any required lock changes.
+
+The starter defaults to Git cells. Check `MODULE.bzl` and the committed
 `.buckconfig.d/modules.lock`. The root loads `rules_cpp_toolchain` and
 `cpp_devtools` as development dependencies. Prelude supplies the module rules.
 Build a locked checkout directly with the project launcher. Regenerate

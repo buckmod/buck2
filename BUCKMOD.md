@@ -99,5 +99,30 @@ upstream revision into `buckmod`, keeping changes to cell loading, the
 client, the bundled resolver and Prelude separate. When updating Buckmod,
 run `python3 tools/buckmod/sync.py ../buckmod` from this checkout. Review
 the diff under `buckmod/` and rebuild. Run the tests above and
-`python3 ../buckmod/tools/check_bundle.py "$BUCK2"` before pinning the
-fork commit in the [clangup distribution workflow](https://github.com/buckmod/clangup/tree/main/tools/buck2).
+`python3 ../buckmod/tools/check_bundle.py "$BUCK2"` before tagging a release.
+
+## Publish and install a release
+
+Tag the tested commit on `buckmod` as `YYYY-MM-DD.N`. The date identifies
+the upstream baseline and `N` starts at one for each baseline.
+[The release workflow](.github/workflows/buckmod-release.yml) builds the
+tagged source on Linux x86_64, Linux ARM64 and macOS ARM64, exercises cells
+and module commands, and publishes the three archives and one launcher to
+[GitHub Releases](https://github.com/buckmod/buck2/releases).
+Each archive includes the build commit in `share/buck2.commit`.
+Use a new revision for every change to published bytes.
+
+Install [DotSlash](https://dotslash-cli.com/docs/installation/) on the host.
+From a consuming project, download the launcher for a specific release.
+
+```sh
+tag=2026-12-15.1
+curl -fLsS "https://github.com/buckmod/buck2/releases/download/$tag/buck2" -o buck2
+chmod +x buck2
+./buck2 --version
+./buck2 mod check
+```
+
+Commit the executable `buck2` file. It pins the download URL, size and SHA-256
+of each archive. DotSlash caches the matching binary on first use. When
+upgrading, review any changes from `./buck2 mod resolve` with the launcher.
