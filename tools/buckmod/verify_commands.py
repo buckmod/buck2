@@ -1,4 +1,4 @@
-"""Exercise scoped BXL alias dispatch."""
+"""Exercise scoped BXL aliases and tracked file reads."""
 
 import subprocess
 import sys
@@ -74,6 +74,19 @@ fmt = bxl_main(impl = _fmt, cli_args = {"text": cli_args.string(default = "OK")}
     for name in ("arguments", "recursive"):
         buck("bxl", name, error="Expected a full BXL label")
     buck("bxl", "unknown", error="Unknown BXL alias")
+
+    (tools / "version").write_text("1")
+    (root / "read.bxl").write_text(
+        """def _read(ctx):
+    ctx.output.print(ctx.fs.read_text(ctx.cli_args.path))
+read = bxl_main(impl = _read, cli_args = {"path": cli_args.string()})
+"""
+    )
+    read = ("bxl", "//read.bxl:read", "--", "--path")
+    assert buck(*read, "dev//version").strip() == "1"
+    (tools / "version").write_text("2")
+    assert buck(*read, "dev//version").strip() == "2"
+    buck(*read, "root//tools/version", error="Crosses a nested cell")
 
 
 if __name__ == "__main__":
