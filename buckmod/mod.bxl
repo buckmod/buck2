@@ -1,0 +1,54 @@
+"""Resolve workspace modules and inspect the installed selection."""
+
+load("//:defs.bzl", "module")
+load("//internal:closure.bzl", "consume", "inputs", "direct_sources")
+load("//internal:commands.bxl", "run")
+load("//internal:inspect.bzl", _explain = "explain", _graph = "graph", _inspect = "inspect")
+load("//internal:lock.bzl", "active_config")
+load("//internal:validate.bzl", "check_root")
+
+_ACTIVE = active_config()
+
+def _command(command):
+    def impl(ctx):
+        sources = ctx.module_sources
+        manifest = module(**sources.manifest())
+        imported = {}
+        if command == "resolve" and ctx.cli_args.records:
+            path = ctx.cli_args.records
+            if any([part in ["", ".", ".."] for part in path.split("/")]):
+                fail("Expected project-relative path")
+            imported = json.decode(ctx.fs.read_text("root//" + path))
+        problem = check_root(manifest)
+        if problem:
+            fail(problem)
+        cells = ctx.audit().cell()
+        records = inputs()
+        for name, pin in direct_sources(manifest):
+            if "path" in pin:
+                location = ctx.root().rstrip("/") + "/" + pin["path"]
+                if location in [p for c, p in cells.items() if c not in _ACTIVE["cells"]]:
+                    fail("Reserved source path " + pin["path"])
+            consume(records, name, pin, sources.read_lock(pin))
+        run(ctx, command, manifest, sources.self_alias(manifest.name), _ACTIVE, cells, records, imported)
+
+    args = {}
+    if command == "resolve":
+        args = {"records": cli_args.string(default = "")}
+    return bxl_main(impl = impl, cli_args = args)
+
+resolve = _command("resolve")
+check = _command("check")
+
+_QUERY = {"json": cli_args.bool(False)}
+_MODULE = _QUERY | {"name": cli_args.string()}
+
+graph = bxl_main(impl = _graph, cli_args = _QUERY)
+explain = bxl_main(impl = _explain, cli_args = _MODULE)
+inspect = bxl_main(
+    impl = _inspect,
+    cli_args = _MODULE | {
+        "targets": cli_args.bool(False),
+        "bindings": cli_args.bool(False),
+    },
+)

@@ -67,6 +67,7 @@ use crate::bxl::starlark_defs::context::analysis;
 use crate::bxl::starlark_defs::context::anon_target::run_anon_target_promises;
 use crate::bxl::starlark_defs::context::build;
 use crate::bxl::starlark_defs::context::fs::BxlFilesystem;
+use crate::bxl::starlark_defs::context::module_sources::ModuleSources;
 use crate::bxl::starlark_defs::context::output::StarlarkOutputStream;
 use crate::bxl::starlark_defs::cquery::StarlarkCQueryCtx;
 use crate::bxl::starlark_defs::event::StarlarkUserEventParser;
@@ -713,6 +714,15 @@ pub(crate) static BXL_CONTEXT_METHODS: MemberTable<BxlContext> = {
             .cli_args;
 
         Ok(cli_args)
+    }
+
+    /// Access to declared module inputs for the bundled resolver.
+    #[starlark(attribute)]
+    fn module_sources<'v>(
+        this: ValueTyped<'v, BxlContext<'v>>,
+        heap: Heap<'v>,
+    ) -> starlark::Result<ValueOf<'v, ModuleSources<'v>>> {
+        Ok(ValueOf::alloc(heap, ModuleSources::new(this)?))
     }
 
     /// Returns the `bxl.Filesystem` for performing a basic set of filesystem operations within bxl
