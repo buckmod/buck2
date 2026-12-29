@@ -431,9 +431,9 @@ name for this section.
 Declares cells whose contents Buck2 fetches instead of reading them from the
 repository. The value is the cell's origin: `bundled` uses a copy of the cell
 shipped inside the `buck2` binary (available for `prelude`), `git` checks out a
-commit from a Git repository, and `disabled` treats the entry as an ordinary
-cell. The cell still needs a path in `[cells]`, and no other cell may be nested
-inside it.
+commit from a Git repository, `archive` downloads a tarball, and `disabled` treats
+the entry as an ordinary cell. The cell still needs a path in `[cells]`, and no
+other cell may be nested inside it.
 
 ```ini
 [external_cells]
@@ -451,6 +451,9 @@ A `git` cell reads its details from the `[external_cell_<cell>]` section:
 | `git_origin`    | URL of the Git repository.                                                                                   |
 | `commit_hash`   | Full hash of the commit to check out.                                                                        |
 | `object_format` | Hash function of the repository, `sha1` or `sha256`. Defaults to validating `commit_hash` as a SHA-1 hash.  |
+
+An `archive` cell reads `url` and `sha256` from `[external_cell_<cell>]`.
+Set `strip_prefix` in that section to expose a subdirectory as the cell root.
 
 For the full explanation and limitations, see
 [External Cells](../users/advanced/external_cells.md).

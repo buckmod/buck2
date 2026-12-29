@@ -8,9 +8,6 @@
  * above-listed licenses.
  */
 
-use std::str::FromStr;
-use std::sync::Arc;
-
 use allocative::Allocative;
 use buck2_core::buck2_env;
 use buck2_core::cells::CellAliasResolver;
@@ -19,8 +16,6 @@ use buck2_core::cells::alias::NonEmptyCellAlias;
 use buck2_core::cells::cell_root_path::CellRootPath;
 use buck2_core::cells::cell_root_path::CellRootPathBuf;
 use buck2_core::cells::external::ExternalCellOrigin;
-use buck2_core::cells::external::GitCellSetup;
-use buck2_core::cells::external::GitObjectFormat;
 use buck2_core::cells::name::CellName;
 use buck2_core::fs::project::ProjectRoot;
 use buck2_core::fs::project_rel_path::ProjectRelativePath;
@@ -567,27 +562,36 @@ impl BuckConfigBasedCells {
 
         if value == "bundled" {
             Ok(ExternalCellOrigin::Bundled(cell))
+        } else if value == "archive" {
+            let section = &format!("external_cell_{}", cell.as_str());
+            let prefix = config
+                .get(BuckconfigKeyRef {
+                    section,
+                    property: "strip_prefix",
+                })
+                .unwrap_or("");
+            ExternalCellOrigin::archive(
+                get_config(section, "url")?,
+                get_config(section, "sha256")?,
+                prefix,
+            )
+            .with_buck_error_context(|| {
+                format!("Invalid {section} archive URL, sha256 or strip_prefix")
+            })
         } else if value == "git" {
             let section = &format!("external_cell_{}", cell.as_str());
-            let commit = get_config(section, "commit_hash")?;
-            let object_format = match get_config(section, "object_format") {
-                Ok(s) => {
-                    let object_format = GitObjectFormat::from_str(s)?;
-                    object_format.check(commit)?;
-                    Option::Some(GitObjectFormat::from_str(s)?)
-                }
-                Err(_) => {
-                    // We pretend that the object format is SHA1 for this check only;
-                    // We do not use it when interacting with Git.
-                    GitObjectFormat::Sha1.check(commit)?;
-                    Option::None
-                }
-            };
-            Ok(ExternalCellOrigin::Git(GitCellSetup {
-                git_origin: get_config(section, "git_origin")?.into(),
-                commit: Arc::from(commit),
-                object_format,
-            }))
+            let format = config
+                .get(BuckconfigKeyRef {
+                    section,
+                    property: "object_format",
+                })
+                .map(str::parse)
+                .transpose()?;
+            ExternalCellOrigin::git(
+                get_config(section, "git_origin")?,
+                get_config(section, "commit_hash")?,
+                format,
+            )
         } else {
             Err(ExternalCellOriginParseError::Unknown(value.to_owned()).into())
         }
@@ -1440,6 +1444,37 @@ mod tests {
         let e = format!("{e:?}");
         assert!(e.contains("No bundled cell"), "error: {e}");
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_archive_external_cell() -> buck2_error::Result<()> {
+        initialize_external_cells_impl();
+        let digest = "AB".repeat(32);
+        let config = format!(
+            "[cells]\nroot = .\ndeps = vendor\n[external_cells]\ndeps = archive\n\
+             [external_cell_deps]\nurl = https://example.org/lib.tar.gz\nsha256 = {digest}\n"
+        );
+        for prefix in ["", "lib/source", "../outside", "/absolute"] {
+            let text = if prefix.is_empty() {
+                config.clone()
+            } else {
+                format!("{config}strip_prefix = {prefix}\n")
+            };
+            let mut files = TestConfigParserFileOps::new(&[(".buckconfig", &text)])?;
+            let parsed = BuckConfigBasedCells::testing_parse_with_file_ops(&mut files, &[]).await;
+            if matches!(prefix, "../outside" | "/absolute") {
+                assert!(parsed.is_err());
+                continue;
+            }
+            let resolver = parsed?.cell_resolver;
+            let cell = resolver.get(CellName::testing_new("deps"))?;
+            let Some(ExternalCellOrigin::Archive(setup)) = cell.external() else {
+                panic!("Expected archive origin");
+            };
+            assert_eq!(setup.sha256.as_ref(), digest.to_ascii_lowercase());
+            assert_eq!(setup.strip_prefix.as_str(), prefix);
+        }
         Ok(())
     }
 

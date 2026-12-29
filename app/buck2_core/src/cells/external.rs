@@ -14,16 +14,26 @@ use std::sync::Arc;
 
 use allocative::Allocative;
 use buck2_error::buck2_error;
+use buck2_fs::paths::forward_rel_path::ForwardRelativePath;
+use buck2_fs::paths::intern_forward_rel_path::IForwardRelativePath;
 use derive_more::Display;
 use dupe::Dupe;
 use pagable::Pagable;
 
 use crate::cells::name::CellName;
 
-#[derive(Debug, Clone, Dupe, Allocative, PartialEq, Eq, Pagable)]
+#[derive(Debug, Clone, Dupe, Allocative, PartialEq, Eq, Hash, Pagable)]
 pub enum ExternalCellOrigin {
     Bundled(CellName),
     Git(GitCellSetup),
+    Archive(ArchiveCellSetup),
+}
+
+#[derive(Debug, Clone, Dupe, Allocative, PartialEq, Eq, Hash, Pagable)]
+pub struct ArchiveCellSetup {
+    pub url: Arc<str>,
+    pub sha256: Arc<str>,
+    pub strip_prefix: IForwardRelativePath,
 }
 
 #[derive(
@@ -45,11 +55,45 @@ pub struct GitCellSetup {
     pub object_format: Option<GitObjectFormat>,
 }
 
+impl ExternalCellOrigin {
+    pub fn archive(url: &str, sha256: &str, prefix: &str) -> buck2_error::Result<Self> {
+        if !url.starts_with("https://") && !url.starts_with("http://") {
+            return Err(buck2_error!(
+                buck2_error::ErrorTag::Input,
+                "Expected an HTTP(S) URL"
+            ));
+        }
+        GitObjectFormat::Sha256.check(sha256)?;
+        Ok(Self::Archive(ArchiveCellSetup {
+            url: url.into(),
+            sha256: sha256.to_ascii_lowercase().into(),
+            strip_prefix: IForwardRelativePath::intern_directly(ForwardRelativePath::new(prefix)?),
+        }))
+    }
+
+    pub fn git(
+        origin: &str,
+        commit: &str,
+        format: Option<GitObjectFormat>,
+    ) -> buck2_error::Result<Self> {
+        format
+            .as_ref()
+            .unwrap_or(&GitObjectFormat::Sha1)
+            .check(commit)?;
+        Ok(Self::Git(GitCellSetup {
+            git_origin: origin.into(),
+            commit: commit.into(),
+            object_format: format,
+        }))
+    }
+}
+
 impl fmt::Display for ExternalCellOrigin {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Bundled(cell) => write!(f, "bundled({cell})"),
             Self::Git(git) => write!(f, "{git}"),
+            Self::Archive(a) => write!(f, "archive({}, {})", a.sha256, a.strip_prefix),
         }
     }
 }

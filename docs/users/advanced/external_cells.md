@@ -44,8 +44,7 @@ configuration.
 
 ## Origins
 
-Buck2 currently supports three external cell origins: `bundled`, `git`, and
-`disabled`.
+Buck2 supports `bundled`, `git`, `archive`, and `disabled` origins.
 
 ### The `bundled` origin
 
@@ -76,6 +75,43 @@ and `commit_hash`, like this:
 The `commit_hash` value must be a full commit hash, it cannot be eg a branch
 name. It must be a sha1, unless `object_format = sha256` is set in the same
 section.
+
+### The `archive` origin
+
+Use an archive cell when a dependency ships build files or Starlark rules in a
+release tarball. Buck2 fetches the archive on first access, so `load()` and
+`glob()` can read its contents during package loading.
+
+```ini
+[cells]
+  root = .
+  foo = vendor/foo
+
+[external_cells]
+  foo = archive
+
+[external_cell_foo]
+  url = https://example.org/foo-1.0.tar.gz
+  sha256 = <64 hexadecimal digits>
+  strip_prefix = foo-1.0
+```
+
+Set `sha256` to the digest of the downloaded bytes. Buck2 verifies it before
+extracting the archive. The URL must use HTTP or HTTPS. Buck2 accepts plain,
+gzip-compressed and zstd-compressed tar archives containing regular files and
+directories. Links, special files, absolute paths and parent components are
+rejected, including outside the selected subdirectory.
+
+The optional `strip_prefix` selects a directory inside the archive as the cell
+root. Use a normalized relative path such as `foo-1.0/rules`. Omit it to expose
+the entire archive. In the example, `foo//:defs.bzl` refers to
+`foo-1.0/defs.bzl`, and `expand-external-cell foo` copies the contents of
+`foo-1.0` to `vendor/foo`.
+
+Cells with the same digest share the extracted tree within a build output
+directory, even when they select different subdirectories. The digest is part
+of the source paths passed to actions. Publish independently updated source
+packages as separate archives to keep unrelated edits from changing those paths.
 
 ### The `disabled` origin
 
