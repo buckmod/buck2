@@ -204,13 +204,8 @@ impl BxlServerCommand {
     ) -> buck2_error::Result<BxlCommandContext<'d>> {
         let cwd = server_ctx.working_dir();
         let cell_resolver = dice_ctx.ctx().get_cell_resolver().await?;
-        let cell_alias_resolver = dice_ctx.ctx().get_cell_alias_resolver_for_cli(cwd).await?;
-        let bxl_label = parse_bxl_label_from_cli(
-            cwd,
-            &self.req.bxl_label,
-            &cell_resolver,
-            &cell_alias_resolver,
-        )?;
+        let bxl_label =
+            resolve_bxl_label(dice_ctx, cwd, &self.req.bxl_label, cell_resolver).await?;
         let project_root = server_ctx.project_root().to_string();
 
         let global_cfg_options = global_cfg_options_from_client_context(
@@ -549,6 +544,51 @@ enum BxlLabelError {
         "bxl label should be of format `<cell>//path/to/file.bxl:function_name`, but got `{0}`"
     )]
     Format(String),
+}
+
+/// Only the function label is rooted at the workspace. Resolve script arguments
+/// in the caller's working directory, just as for an explicit label.
+pub(crate) async fn resolve_bxl_label(
+    dice: &DiceTransaction,
+    cwd: &ProjectRelativePath,
+    label: &str,
+    cells: &CellResolver,
+) -> buck2_error::Result<BxlFunctionLabel> {
+    use buck2_common::legacy_configs::dice::HasLegacyConfigs;
+    use buck2_common::legacy_configs::key::BuckconfigKeyRef;
+    use buck2_error::{ErrorTag, buck2_error};
+
+    if !label.is_empty()
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    {
+        let root = cells.root_cell();
+        let target = dice
+            .ctx()
+            .get_legacy_config_property(
+                root,
+                BuckconfigKeyRef {
+                    section: "bxl_aliases",
+                    property: label,
+                },
+            )
+            .await?
+            .ok_or_else(|| buck2_error!(ErrorTag::Input, "Unknown BXL alias `{label}`"))?;
+        if !target.contains("//")
+            || target.contains(char::is_whitespace)
+            || !target.contains(".bxl:")
+        {
+            return Err(buck2_error!(
+                ErrorTag::Input,
+                "Expected a full BXL label for [bxl_aliases] {label}"
+            ));
+        }
+        let aliases = dice.ctx().get_cell_alias_resolver(root).await?;
+        return parse_bxl_label_from_cli(ProjectRelativePath::empty(), &target, cells, aliases);
+    }
+    let aliases = dice.ctx().get_cell_alias_resolver_for_cli(cwd).await?;
+    parse_bxl_label_from_cli(cwd, label, cells, aliases)
 }
 
 /// Parse the bxl function label out of cli pattern

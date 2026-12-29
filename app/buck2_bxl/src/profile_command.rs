@@ -36,7 +36,7 @@ use crate::bxl::eval::BxlResolvedCliArgs;
 use crate::bxl::eval::eval;
 use crate::bxl::key::BxlKey;
 use crate::command::get_bxl_cli_args;
-use crate::command::parse_bxl_label_from_cli;
+use crate::command::resolve_bxl_label;
 
 pub(crate) async fn bxl_profile_command(
     ctx: &dyn ServerCommandContextTrait,
@@ -85,10 +85,7 @@ impl ServerCommandTemplate for BxlProfileServerCommand {
         let cwd = server_ctx.working_dir();
 
         let cell_resolver = ctx.ctx().get_cell_resolver().await?;
-        let cell_alias_resolver = ctx.ctx().get_cell_alias_resolver_for_cli(cwd).await?;
-        let bxl_label =
-            parse_bxl_label_from_cli(cwd, &opts.bxl_label, &cell_resolver, &cell_alias_resolver)?;
-
+        let bxl_label = resolve_bxl_label(&ctx, cwd, &opts.bxl_label, &cell_resolver).await?;
         let global_cfg_options = global_cfg_options_from_client_context(
             opts.target_cfg
                 .as_ref()
