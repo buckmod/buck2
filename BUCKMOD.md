@@ -9,7 +9,15 @@ cargo build --locked --bin buck2
 export BUCK2="$PWD/target/debug/buck2"
 python3 tools/buckmod/verify.py "$BUCK2"
 python3 tools/buckmod/verify_commands.py "$BUCK2"
+python3 tools/buckmod/test_stdlib.py
+python3 tools/buckmod/modules.py
+python3 tools/buckmod/modules.py -c smoke.compiler=gcc
 ```
+
+The module tests use Linux, Python 3 and either Clang with clang-scan-deps
+and libc++ or GCC with libstdc++. Install the standard library module
+sources for each compiler. Use `-c smoke.prefix=/path/to/compiler` when
+the compiler and its tools live outside `/usr`.
 
 ## Workspace boundaries
 
@@ -23,6 +31,10 @@ python3 tools/buckmod/verify_commands.py "$BUCK2"
 * Git and SHA-256 pinned HTTP archives supply external cells. Strict cell
   mappings scope names to direct dependencies. The CLI accepts canonical
   labels for inspecting transitive cells. The root controls `[bxl_aliases]`.
+* The root project supplies `toolchains//:cxx`, `toolchains//:modules`
+  and `toolchains//:python_bootstrap`. Every library builds against the
+  consuming project's configured toolchains. Its development dependencies,
+  SDK pins and command aliases stay local to its standalone checkout.
 
 ## Module declarations and inspection
 
@@ -40,6 +52,38 @@ The client rechecks the manifest, optional records and previous lock before
 atomic replacement. If malformed configuration blocks startup, `buck2 mod
 recover` saves the lock as `modules.lock.bak` before starting any daemon.
 Restore a known good version or resolve again with the required records.
+
+## Named modules
+
+Declare `cxx_module` and `cxx_module_binary` in BUCK files. Macros call
+`native.cxx_module` and `native.cxx_module_binary`. The
+[rule specifications](prelude/cxx/modules/rules.bzl) register with the
+[C++ rule family](prelude/cxx/rules.bzl). A library can provide multiple
+primary interfaces. List each primary in `modules` or use `module` for
+a single name that differs from the target name.
+
+```python
+cxx_module(
+    name = "math",
+    srcs = ["math.cppm", "square.cc"],
+    deps = [":native"],
+)
+cxx_module_binary(name = "app", srcs = ["main.cc"], deps = [":math"])
+```
+
+The module planner declares an object per translation unit during analysis.
+It reads P1689 scans in dynamic actions and supplies each compile with the
+required BMI closure. `exported_deps` forwards names. Private imports can
+supply files for deserialization while staying hidden from direct import.
+The configured `prelude//cxx/modules:std` and `:std.compat` targets build
+on demand.
+
+Each `CxxCompiledUnit` pairs a source command and its output. The native
+C++ constructors consume the complete set in place of scheduling a second
+compile. Libraries supply PIC objects shared by static and dynamic outputs.
+This keeps object stripping, compilation databases, diagnostics, debug
+artifacts and coverage in the native pipeline. Raw linker inputs such as
+Swift objects still use `extra_link_input`.
 
 ## Maintain the branch
 
