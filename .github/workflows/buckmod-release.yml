@@ -1,0 +1,63 @@
+name: Buckmod release
+
+on:
+  push:
+    tags: ['20[0-9][0-9]-[0-9][0-9]-[0-9][0-9].[0-9]+']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'buckmod/buck2'
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+          - target: aarch64-apple-darwin
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - if: runner.os == 'macOS'
+        run: command -v zstd || brew install zstd
+      - run: bash tools/buckmod/build-release.sh "$GITHUB_REF_NAME" "${{ matrix.target }}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: buck2-${{ matrix.target }}
+          path: dist/buck2-${{ matrix.target }}.tar.zst
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: buck2-*
+          path: dist
+          merge-multiple: true
+      - name: Publish verified archives and the DotSlash launcher
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/buckmod/launcher.py dist "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME"
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "Buck2 $GITHUB_REF_NAME" \
+            --notes "Buck2 with bundled Buckmod and C++ modules in Prelude. Download the buck2 asset, mark it executable and run it with DotSlash. Built from $GITHUB_SHA." \
+            dist/buck2 dist/buck2-*.tar.zst
