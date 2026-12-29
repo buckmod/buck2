@@ -55,6 +55,13 @@ Restore a known good version or resolve again with the required records.
 
 ## Named modules
 
+See the [rule reference](tools/buckmod/docs/reference.md),
+[architecture](tools/buckmod/docs/architecture.md),
+[upgrade guide](tools/buckmod/docs/upgrading-buck2.md) and
+[workspace skill](.agents/skills/buck2-cpp/SKILL.md). These describe the
+fork's native providers. Upstream Buck2 projects can use the separate
+[rules_cppm](https://github.com/buckmod/rules_cppm) cell.
+
 Declare `cxx_module` and `cxx_module_binary` in BUCK files. Macros call
 `native.cxx_module` and `native.cxx_module_binary`. The
 [rule specifications](prelude/cxx/modules/rules.bzl) register with the
