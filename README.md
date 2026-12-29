@@ -1,3 +1,5 @@
+**Buckmod maintenance branch** · [Build, test and update this distribution](BUCKMOD.md)
+
 <div class="title-block" style="text-align: center;" align="center">
 
 # Buck2: fast multi-language build system

@@ -1,0 +1,4 @@
+interface:
+  display_name: "C++ modules in Buck2 Prelude"
+  short_description: "Build, test, and diagnose C++ modules with Buck2"
+  default_prompt: "Use $buck2-cpp to check the Buck2 configuration, build affected C++ targets, and run their tests."
