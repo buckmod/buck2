@@ -89,6 +89,36 @@ impl<'v> BxlFilesystem<'v> {
 /// detect simple properties of artifacts, and source directories.
 #[starlark_value(type = "bxl.Filesystem", no_freeze)]
 impl<'v> StarlarkValue<'v> for BxlFilesystem<'v> {
+    /// Read UTF-8 metadata within a visible cell, independent of packages or execution platforms.
+    #[starlark(method)]
+    fn read_text(
+        this: &'v BxlFilesystem<'v>,
+        label: &str,
+        eval: &mut Evaluator<'v, '_, '_>,
+    ) -> starlark::Result<String> {
+        use buck2_common::dice::cells::HasCellResolver;
+        use buck2_core::pattern::parse_package::parse_cell_path;
+        use buck2_error::{ErrorTag, buck2_error};
+        Ok(this.ctx.via_dice(eval, |ctx| {
+            ctx.via(|dice| {
+                async {
+                    let aliases = dice.get_cell_alias_resolver(this.ctx.cell_name()).await?;
+                    let path = parse_cell_path(label, aliases)?;
+                    let cells = dice.get_cell_resolver().await?;
+                    let actual = cells.get_cell_path(&cells.resolve_path(path)?);
+                    if actual != path {
+                        return Err(buck2_error!(
+                            ErrorTag::Input,
+                            "Crosses a nested cell: {path}"
+                        ));
+                    }
+                    read_regular_file(dice, path, actual).await
+                }
+                .boxed_local()
+            })
+        })?)
+    }
+
     /// Check if a path exists on disk, taking advantage of Buck's cached filesystem.
     /// Takes in a literal, a source artifact (via `artifact`), or a `file_node`.
     /// A symlink exists; what it points to is not consulted, so a path through a
@@ -355,4 +385,46 @@ async fn try_exists(ctx: &mut DiceComputations<'_>, path: CellPath) -> buck2_err
             Some(_) => true,
         },
     )
+}
+
+/// Validate ancestors from the requested mount, then read using the owning cell.
+pub(super) async fn read_regular_file(
+    dice: &mut DiceComputations<'_>,
+    path: CellPath,
+    actual: CellPath,
+) -> buck2_error::Result<String> {
+    use buck2_error::{ErrorTag, buck2_error};
+    let mut parents = Vec::new();
+    let mut dir = path.parent();
+    while let Some(p) = dir {
+        if p.path().is_empty() {
+            break;
+        }
+        parents.push(p);
+        dir = p.parent();
+    }
+    for p in parents.into_iter().rev() {
+        if !matches!(
+            DiceFileComputations::read_path_metadata_if_exists(dice, p).await?,
+            Some(RawPathMetadata::Directory)
+        ) {
+            return Err(buck2_error!(
+                ErrorTag::Input,
+                "Missing or invalid directory {p}"
+            ));
+        }
+    }
+    let path = actual;
+    if !matches!(
+        DiceFileComputations::read_path_metadata_if_exists(dice, path).await?,
+        Some(RawPathMetadata::File(_))
+    ) {
+        return Err(buck2_error!(
+            ErrorTag::Input,
+            "Missing or invalid file {path}"
+        ));
+    }
+    DiceFileComputations::read_file_if_exists(dice, path)
+        .await?
+        .ok_or_else(|| buck2_error!(ErrorTag::Input, "Missing file {path}"))
 }
