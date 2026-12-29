@@ -252,6 +252,8 @@ def create_compile_cmds(
     add_coverage_instrumentation_compiler_flags: bool,
     compile_pch: CxxPrecompiledHeader | None = None,
     filename_prefix: str = "",
+    # Dynamic compilers need a base command before they know which units to compile.
+    extra_extensions: list[CxxExtension] = [],
 ) -> CxxCompileCommandOutput:
     """
     Forms the CxxSrcCompileCommand to use for each source file based on it's extension
@@ -283,7 +285,7 @@ def create_compile_cmds(
         if header.extension in HeaderExtension.values():
             srcs_with_flags.append(CxxSrcWithFlags(file = header, is_header = True))
 
-    if len(srcs_with_flags) == 0:
+    if len(srcs_with_flags) == 0 and not extra_extensions:
         return CxxCompileCommandOutput()
 
     # TODO(T110378129): Buck v1 validates *all* headers used by a compilation
@@ -309,6 +311,7 @@ def create_compile_cmds(
         src_extensions = [CxxExtension(compile_pch.clanguage)]
     else:
         src_extensions = collect_source_extensions(srcs_with_flags, extension_for_plain_headers)
+        src_extensions.update(extra_extensions)
 
     # Deduplicate shared arguments to save memory. If we compile multiple files
     # of the same extension they will have some of the same flags. Save on

@@ -168,6 +168,7 @@ load(
 )
 load(
     ":compile_types.bzl",
+    "compiled_commands",
     "CxxCompileCommandOutput",
     "CxxCompileFlavor",
     "CxxCompileOutput",
@@ -1654,6 +1655,32 @@ def cxx_compile_srcs(
     if impl_params._cxx_exec_group != None and impl_params._cxx_exec_group.cxx_toolchain != None:
         group_toolchain_info = impl_params._cxx_exec_group.cxx_toolchain[CxxToolchainInfo]
 
+    if impl_params.compiled_units:
+        if impl_params.srcs or compile_pch:
+            fail("compiled_units owns the entire source compilation")
+        commands = compiled_commands(impl_params.compiled_units)
+        # Derive stripped objects once, even when both archive styles are requested.
+        compiled = _get_library_compile_output(
+            actions = actions,
+            cxx_toolchain_info = cxx_toolchain_info,
+            src_compile_cmds = commands.src_compile_cmds,
+            outs = [unit.output for unit in impl_params.compiled_units],
+            extra_link_input = impl_params.extra_link_input,
+            supports_stripping = impl_params.supports_stripping,
+            has_content_based_path = impl_params.use_content_based_paths,
+            group_toolchain_info = group_toolchain_info,
+        )
+        return _CxxCompiledSourcesOutput(
+            compile_cmds = commands,
+            pic = compiled,
+            non_pic = compiled,
+            pic_optimized = None,
+            pic_debuggable = None,
+            pic_light_opt_exp = None,
+            header_unit_preprocessors = [],
+            precompile_cmds = [],
+        )
+
     # Create the commands and argsfiles to use for compiling each source file
     compile_cmd_output = create_compile_cmds(
         actions = actions,
@@ -1897,7 +1924,7 @@ def _form_library_outputs(
     def build_shared_library(
         compile_output: _CxxLibraryCompileOutput, flavor: LinkableFlavor
     ) -> (CxxLibraryOutput, _CxxSharedLibraryResult, NamedLinkedObject):
-        external_debug_artifacts = compile_output.external_debug_info
+        external_debug_artifacts = list(compile_output.external_debug_info)
         if compile_output.objects_have_external_debug_info:
             external_debug_artifacts.extend(compile_output.objects)
         if impl_params.extra_link_input_has_external_debug_info:
@@ -2210,6 +2237,9 @@ def _strip_objects(
 
     for out in outs:
         obj = out.object
+        if is_bitcode_format(out.object_format):
+            stripped_objects.append(obj)
+            continue
         if out.hip_device_debug:
             # hip_debug_extract already rewrote the embedded GPU code objects;
             # a second strip invalidates ELF extended section indexes.

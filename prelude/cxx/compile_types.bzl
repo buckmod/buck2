@@ -198,6 +198,26 @@ CxxCompileOutput = record(
     hip_arch_debug_files = field(dict[str, Artifact], {}),
 )
 
+# A producer can declare outputs during analysis and schedule compilation dynamically.
+CxxCompiledUnit = record(
+    extension = CxxExtension,
+    command = CxxSrcCompileCommand,
+    output = CxxCompileOutput,
+)
+
+def compiled_commands(units: list[CxxCompiledUnit]) -> CxxCompileCommandOutput:
+    commands = [unit.command for unit in units]
+    base = {unit.extension: unit.command.cxx_compile_cmd for unit in units}
+    return CxxCompileCommandOutput(
+        src_compile_cmds = commands,
+        base_compile_cmds = base,
+        comp_db_compile_cmds = commands,
+        argsfiles = CompileArgsfiles(
+            relative = {ext.value: cmd.argsfile for ext, cmd in base.items()},
+            xcode = {ext.value: cmd.xcode_argsfile for ext, cmd in base.items() if cmd.xcode_argsfile != None},
+        ),
+    )
+
 CxxCompileFlavor = enum(
     # Produces position independent compile outputs
     "pic",
