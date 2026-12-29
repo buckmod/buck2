@@ -21,6 +21,7 @@ load("@prelude//apple:resource_groups.bzl", "create_resource_graph")
 load("@prelude//cxx:attrs.bzl", "cxx_binary_and_test_attrs", "cxx_binary_base_attrs", "cxx_common", "cxx_library_base_attrs", "cxx_precompiled_header_attrs")
 load(
     "@prelude//cxx:compile_types.bzl",
+    "CxxCompiledUnit",
     "UseHeaderUnitsMode",
 )
 load(
@@ -147,7 +148,7 @@ load(
     "cxx_platform_supported",
     "cxx_use_shlib_intfs_mode",
 )
-load(":cxx_types.bzl", "CxxRuleConstructorParams", "CxxRuleExecGroupParams", "CxxRuleProviderParams", "CxxRuleSubTargetParams", "xcode_data_enabled")
+load(":cxx_types.bzl", "CxxRuleAdditionalParams", "CxxRuleConstructorParams", "CxxRuleExecGroupParams", "CxxRuleProviderParams", "CxxRuleSubTargetParams", "xcode_data_enabled")
 load(":gcno.bzl", "GcnoFilesInfo")
 load(
     ":groups_types.bzl",
@@ -247,7 +248,12 @@ def _get_shared_link_style_sub_targets_and_providers(
 def cxx_library_impl(ctx: AnalysisContext) -> list[Provider]:
     return cxx_library_generate(ctx, "cxx_library")
 
-def cxx_library_generate(ctx: AnalysisContext, rule_type: str) -> list[Provider]:
+def cxx_library_generate(
+    ctx: AnalysisContext,
+    rule_type: str,
+    compiled_units: list[CxxCompiledUnit] = [],
+    additional_subtargets: dict = {},
+) -> list[Provider]:
     if ctx.attrs.can_be_asset and ctx.attrs.used_by_wrap_script:
         fail("Cannot use `can_be_asset` and `used_by_wrap_script` in the same rule")
 
@@ -261,8 +267,10 @@ def cxx_library_generate(ctx: AnalysisContext, rule_type: str) -> list[Provider]
 
     params = CxxRuleConstructorParams(
         rule_type = rule_type,
+        compiled_units = compiled_units,
+        additional = CxxRuleAdditionalParams(subtargets = additional_subtargets),
         headers_layout = cxx_get_regular_cxx_headers_layout(ctx),
-        srcs = get_srcs_with_flags(ctx),
+        srcs = [] if compiled_units else get_srcs_with_flags(ctx),
         output_style_sub_targets_and_providers_factory = _get_shared_link_style_sub_targets_and_providers,
         generate_sub_targets = sub_target_params,
         generate_providers = provider_params,
@@ -384,6 +392,14 @@ def get_auto_link_group_specs(ctx: AnalysisContext, link_group_info: [LinkGroupI
     return create_shared_lib_link_group_specs(ctx, link_group_info.groups.values())
 
 def cxx_binary_impl(ctx: AnalysisContext) -> list[Provider]:
+    return cxx_binary_generate(ctx)
+
+def cxx_binary_generate(
+    ctx: AnalysisContext,
+    compiled_units: list[CxxCompiledUnit] = [],
+    additional_subtargets: dict = {},
+    extra_link_args: list[LinkArgs] = [],
+) -> list[Provider]:
     link_strategy = to_link_strategy(cxx_attr_link_style(ctx))
     link_group_info = get_link_group_info(
         ctx,
@@ -392,10 +408,12 @@ def cxx_binary_impl(ctx: AnalysisContext) -> list[Provider]:
     )
     params = CxxRuleConstructorParams(
         rule_type = "cxx_binary",
+        compiled_units = compiled_units,
+        extra_link_args = extra_link_args,
         generate_sub_targets = CxxRuleSubTargetParams(xcode_data = xcode_data_enabled()),
         executable_name = ctx.attrs.executable_name,
         headers_layout = cxx_get_regular_cxx_headers_layout(ctx),
-        srcs = get_srcs_with_flags(ctx),
+        srcs = [] if compiled_units else get_srcs_with_flags(ctx),
         link_group_info = link_group_info,
         auto_link_group_specs = get_auto_link_group_specs(ctx, link_group_info),
         prefer_stripped_objects = ctx.attrs.prefer_stripped_objects,
@@ -443,6 +461,9 @@ def cxx_binary_impl(ctx: AnalysisContext) -> list[Provider]:
 
     if get_cxx_toolchain_info(ctx).gcno_files and output.gcno_files:
         extra_providers.append(GcnoFilesInfo(gcno_files = output.gcno_files))
+        if compiled_units:
+            manifest = ctx.actions.write("gcno.list", cmd_args(output.gcno_files, delimiter = "\n"), with_inputs = True)
+            additional_subtargets = additional_subtargets | {"gcno": [DefaultInfo(default_output = manifest)]}
 
     # Unix env provider.
     extra_providers.append(
@@ -493,7 +514,7 @@ def cxx_binary_impl(ctx: AnalysisContext) -> list[Provider]:
                 DefaultInfo(
                     default_output = output.binary,
                     other_outputs = other_outputs,
-                    sub_targets = output.sub_targets,
+                    sub_targets = output.sub_targets | additional_subtargets,
                 ),
                 RunInfo(args = cmd_args(output.binary, hidden = output.runtime_files)),
                 output.compilation_db,

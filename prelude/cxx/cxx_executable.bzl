@@ -151,7 +151,7 @@ load(
     "create_compile_cmds",
     "cxx_objects_sub_targets",
 )
-load(":compile_types.bzl", "CxxCompileFlavor")
+load(":compile_types.bzl", "CxxCompileFlavor", "compiled_commands")
 load(":cxx_context.bzl", "get_cxx_platform_info", "get_cxx_toolchain_info")
 load(
     ":cxx_instrumentation.bzl",
@@ -298,7 +298,9 @@ def cxx_executable(ctx: AnalysisContext, impl_params: CxxRuleConstructorParams, 
     own_preprocessors = [own_preprocessor_info] + test_preprocessor_infos
     if framework_search_path_pre:
         own_preprocessors.insert(0, framework_search_path_pre)
-    compile_cmd_output = create_compile_cmds(
+    if impl_params.compiled_units and impl_params.srcs:
+        fail("compiled_units owns the entire source compilation")
+    compile_cmd_output = compiled_commands(impl_params.compiled_units) if impl_params.compiled_units else create_compile_cmds(
         ctx.actions,
         ctx.label,
         get_cxx_toolchain_info(ctx),
@@ -319,7 +321,7 @@ def cxx_executable(ctx: AnalysisContext, impl_params: CxxRuleConstructorParams, 
         elif transformation_kind == TransformationKind("optimized"):
             compile_flavors.add(CxxCompileFlavor("optimized"))
 
-    cxx_outs = compile_cxx(
+    cxx_outs = [unit.output for unit in impl_params.compiled_units] if impl_params.compiled_units else compile_cxx(
         actions = ctx.actions,
         target_label = ctx.label,
         toolchain = get_cxx_toolchain_info(ctx),

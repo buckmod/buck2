@@ -37,6 +37,7 @@ load("@prelude//utils:buckconfig.bzl", "read_string")
 load(":argsfiles.bzl", "CompileArgsfiles")
 load(
     ":compile_types.bzl",
+    "CxxCompiledUnit",
     "IndexStoreFactory",
     "UseHeaderUnitsMode",
 )
@@ -163,6 +164,9 @@ CxxRuleConstructorParams = record(
     # Whether to build an empty shared library. This is utilized for rust_python_extensions
     # so that they can link against the rust shared object.
     build_empty_so = field(bool, False),
+    # A complete set of externally scheduled translation units. Libraries supply
+    # PIC objects so static and shared outputs can reuse the same compilation.
+    compiled_units = field(list[CxxCompiledUnit], []),
     # If the rule is a test.
     is_test = field(bool, False),
     # Additional information used to preprocess every unit of translation in the rule.
