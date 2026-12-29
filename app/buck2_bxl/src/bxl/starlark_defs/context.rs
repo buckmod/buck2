@@ -72,6 +72,7 @@ pub(crate) mod dynamic;
 pub(crate) mod fs;
 pub(crate) mod lifetime_erase;
 pub(crate) mod methods;
+pub(crate) mod module_sources;
 pub(crate) mod output;
 pub(crate) mod starlark_async;
 

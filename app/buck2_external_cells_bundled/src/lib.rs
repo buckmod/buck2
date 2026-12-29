@@ -36,6 +36,11 @@ mod prelude {
     include!(concat!(env!("OUT_DIR"), "/include.rs"));
 }
 
+#[cfg(not(buck_build))]
+mod buckmod {
+    include!(concat!(env!("OUT_DIR"), "/buckmod.rs"));
+}
+
 const PRELUDE: BundledCell = BundledCell {
     name: "prelude",
     files: prelude::DATA,
@@ -80,7 +85,16 @@ const TEST_CELL: BundledCell = BundledCell {
 };
 
 pub const fn get_bundled_data() -> &'static [BundledCell] {
-    &[TEST_CELL, PRELUDE]
+    &[
+        TEST_CELL,
+        PRELUDE,
+        #[cfg(not(buck_build))]
+        BundledCell {
+            name: "buckmod",
+            files: buckmod::DATA,
+            is_testing: false,
+        },
+    ]
 }
 
 #[cfg(test)]
