@@ -28,7 +28,9 @@ use buck2_execute::execute::readonly_outputs::make_output_paths_writable;
 use dice::DiceComputations;
 use dupe::Dupe;
 
+mod archive;
 mod bundled;
+mod fetched;
 mod git;
 
 struct ConcreteExternalCellsImpl;
@@ -52,8 +54,8 @@ impl buck2_common::external_cells::ExternalCellsImpl for ConcreteExternalCellsIm
             ExternalCellOrigin::Bundled(cell_name) => {
                 Ok(bundled::get_file_ops_delegate(ctx, cell_name).await? as _)
             }
-            ExternalCellOrigin::Git(setup) => {
-                Ok(git::get_file_ops_delegate(ctx, cell_name, setup).await? as _)
+            ExternalCellOrigin::Git(_) | ExternalCellOrigin::Archive(_) => {
+                Ok(fetched::get_file_ops_delegate(ctx, cell_name, origin).await? as _)
             }
         }
     }
@@ -94,7 +96,9 @@ impl buck2_common::external_cells::ExternalCellsImpl for ConcreteExternalCellsIm
         // now.
         let (materialized_path, lease) = match origin {
             ExternalCellOrigin::Bundled(cell) => bundled::materialize_all(ctx, cell).await?,
-            ExternalCellOrigin::Git(setup) => git::materialize_all(ctx, cell, setup).await?,
+            ExternalCellOrigin::Git(_) | ExternalCellOrigin::Archive(_) => {
+                fetched::materialize_all(ctx, cell, origin).await?
+            }
         };
 
         let fs = io.project_root().dupe();

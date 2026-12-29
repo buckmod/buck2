@@ -358,22 +358,29 @@ impl BuckOutPathResolver {
         path: &CellRelativePath,
         origin: ExternalCellOrigin,
     ) -> IProjectRelativePath {
+        let root = self.resolve_external_cell_root(&origin);
+        match origin {
+            ExternalCellOrigin::Archive(setup) => IProjectRelativePath::intern_concat_directly([
+                root.as_forward_relative_path(),
+                setup.strip_prefix.as_forward_relative_path(),
+                path.as_ref(),
+            ]),
+            _ => root.join(path.as_ref()),
+        }
+    }
+
+    /// The materializer tracks the entire download, even when a cell exposes one subdirectory.
+    pub fn resolve_external_cell_root(&self, origin: &ExternalCellOrigin) -> IProjectRelativePath {
+        let (kind, id) = match origin {
+            ExternalCellOrigin::Bundled(cell) => ("bundled", cell.as_str()),
+            ExternalCellOrigin::Git(setup) => ("git", setup.commit.as_ref()),
+            ExternalCellOrigin::Archive(setup) => ("archive", setup.sha256.as_ref()),
+        };
         IProjectRelativePath::intern_concat_directly([
             self.buck_out_v2.0.as_forward_relative_path(),
             ForwardRelativePath::new("external_cells").unwrap(),
-            match origin {
-                ExternalCellOrigin::Bundled(_) => ForwardRelativePath::new("bundled").unwrap(),
-                ExternalCellOrigin::Git(_) => ForwardRelativePath::new("git").unwrap(),
-            },
-            match &origin {
-                ExternalCellOrigin::Bundled(cell) => {
-                    ForwardRelativePath::new(cell.as_str()).unwrap()
-                }
-                ExternalCellOrigin::Git(setup) => {
-                    ForwardRelativePath::new(setup.commit.as_ref()).unwrap()
-                }
-            },
-            path.as_ref(),
+            ForwardRelativePath::new(kind).unwrap(),
+            ForwardRelativePath::new(id).unwrap(),
         ])
     }
 

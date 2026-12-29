@@ -24,8 +24,11 @@ buck2_util.workspace = true
 derive_more.workspace = true
 dice.workspace = true
 dupe.workspace = true
+flate2.workspace = true
 pagable.workspace = true
+tar.workspace = true
 tokio.workspace = true
+zstd.workspace = true
 
 [lints]
 workspace = true
