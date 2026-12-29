@@ -456,6 +456,7 @@ pub(crate) enum CommandKind {
     Aquery(AqueryCommand),
     Build(BuildCommand),
     Bxl(BxlCommand),
+    Mod(buck2_client::commands::bxl::ModCommand),
     // TODO(nga): implement `buck2 help-buckconfig` too
     //   https://www.internalfb.com/tasks/?t=183528129
     HelpEnv(HelpEnvCommand),
@@ -509,6 +510,7 @@ impl CommandKind {
             CommandKind::Daemon(_)
             | CommandKind::Forkserver(_)
             | CommandKind::InternalTestRunner(_) => false,
+            CommandKind::Mod(cmd) => cmd.needs_daemon(),
             CommandKind::Root(root) => root.prints_daemon_dir(),
             CommandKind::Log(log) => log.connects_to_daemon(),
             CommandKind::HelpEnv(_) | CommandKind::Init(_) | CommandKind::Completion(_) => false,
@@ -695,6 +697,13 @@ impl CommandKind {
             }
             CommandKind::Aquery(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Build(cmd) => command_ctx.exec(cmd, matches, events_ctx),
+            CommandKind::Mod(cmd) => match cmd.prepare(command_ctx.paths()?.project_root().root().as_ref()) {
+                Ok(Some(bxl)) => command_ctx.exec(bxl, matches.unwrap_subcommand(), events_ctx),
+                Ok(None) => ExitResult::success().with_stdout(
+                    b"Saved modules.lock.bak at the workspace root. Run buck2 mod resolve or import missing registry records with buckmod sync.\n".to_vec(),
+                ),
+                Err(e) => ExitResult::bail(e),
+            },
             CommandKind::Bxl(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Test(cmd) => command_ctx.exec(cmd, matches, events_ctx),
             CommandKind::Cquery(cmd) => command_ctx.exec(cmd, matches, events_ctx),
@@ -751,6 +760,7 @@ impl CommandKind {
             CommandKind::InternalTestRunner(_) => "internal-test-runner",
             CommandKind::Aquery(cmd) => cmd.logging_name(),
             CommandKind::Build(cmd) => cmd.logging_name(),
+            CommandKind::Mod(_) => "mod",
             CommandKind::Bxl(cmd) => cmd.logging_name(),
             CommandKind::Test(cmd) => cmd.logging_name(),
             CommandKind::Cquery(cmd) => cmd.logging_name(),

@@ -35,9 +35,15 @@ use crate::commands::build::MaterializationsToProto;
 use crate::commands::build::UploadsToProto;
 use crate::commands::build::print_build_result;
 
+#[path = "module.rs"]
+mod module;
+pub use module::ModCommand;
+
 #[derive(Debug, clap::Parser)]
 #[clap(name = "bxl", about = "Run BXL scripts")]
 pub struct BxlCommand {
+    #[clap(skip)]
+    module: Option<module::Invocation>,
     #[clap(flatten)]
     bxl_opts: BxlCommandOptions,
 
@@ -103,26 +109,44 @@ impl StreamingCommand for BxlCommand {
         ctx: &mut ClientCommandContext<'_>,
         events_ctx: &mut EventsCtx,
     ) -> ExitResult {
-        let context = ctx.client_context(matches, &self)?;
-        let result = buckd
-            .with_flushing()
-            .bxl(
-                BxlRequest {
-                    context: Some(context),
-                    bxl_label: self.bxl_opts.bxl_label,
-                    bxl_args: self.bxl_opts.bxl_args,
-                    build_opts: Some(self.bxl_opts.build_opts.to_proto()),
-                    target_cfg: Some(self.target_cfg.target_cfg()),
-                    final_artifact_materializations: self.bxl_opts.materializations.to_proto()
-                        as i32,
-                    final_artifact_uploads: self.bxl_opts.upload_final_artifacts.to_proto() as i32,
-                    print_stacktrace: ctx.verbosity.print_success_stderr(),
-                },
-                events_ctx,
-                ctx.console_interaction_stream(&self.common_ops.console_opts),
-                &mut StdoutPartialResultHandler,
-            )
-            .await;
+        let mut context = ctx.client_context(matches, &self)?;
+        if self.module.is_some() {
+            context.working_dir = ctx.paths()?.project_root().root().to_string();
+        }
+        let module_command = self.module.is_some();
+        let lock = match self.module {
+            Some(module::Invocation::Resolve(lock)) => Some(*lock),
+            _ => None,
+        };
+        let request = BxlRequest {
+            module_command,
+            context: Some(context),
+            bxl_label: self.bxl_opts.bxl_label,
+            bxl_args: self.bxl_opts.bxl_args,
+            build_opts: Some(self.bxl_opts.build_opts.to_proto()),
+            target_cfg: Some(self.target_cfg.target_cfg()),
+            final_artifact_materializations: self.bxl_opts.materializations.to_proto() as i32,
+            final_artifact_uploads: self.bxl_opts.upload_final_artifacts.to_proto() as i32,
+            print_stacktrace: ctx.verbosity.print_success_stderr(),
+        };
+        let mut bytes = module::LockBytes::default();
+        let console_stream = ctx.console_interaction_stream(&self.common_ops.console_opts);
+        let result = if lock.is_some() {
+            buckd
+                .with_flushing()
+                .bxl(request, events_ctx, console_stream, &mut bytes)
+                .await
+        } else {
+            buckd
+                .with_flushing()
+                .bxl(
+                    request,
+                    events_ctx,
+                    console_stream,
+                    &mut StdoutPartialResultHandler,
+                )
+                .await
+        };
         let success = match &result {
             Ok(CommandOutcome::Success(response)) => response.errors.is_empty(),
             _ => false,
@@ -131,6 +155,11 @@ impl StreamingCommand for BxlCommand {
         let console = self.common_ops.console_opts.final_console();
 
         if success {
+            if let Some(lock) = lock {
+                if let Err(e) = lock.install(&bytes.0) {
+                    return ExitResult::bail(e);
+                }
+            }
             if ctx.verbosity.print_success_message() {
                 console.print_success("BXL SUCCEEDED")?;
             }
