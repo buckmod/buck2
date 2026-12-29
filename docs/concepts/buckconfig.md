@@ -414,7 +414,7 @@ this section.
 
 Defines additional names for cells, so that `app//foo:bar` below refers to
 the same cell as `root//foo:bar`. The target of an alias is a name from
-`[cells]`. The root cell's aliases are available in every cell; another cell's
+`[cells]`. By default the root aliases are available in every cell. Another cell's
 `[cell_aliases]` add to them, and override them, for the build files in that
 cell.
 
@@ -425,6 +425,43 @@ cell.
 
 `[repository_aliases]` is additionally supported as a deprecated alternative
 name for this section.
+
+## [cell_mappings]
+
+Use this section in the root configuration to give each cell a private set of
+names for labels and Starlark imports. Each key is a canonical cell name from
+`[cells]`. A value lists the cells that the caller can name directly.
+
+```ini
+[buck2]
+    strict_cell_mappings = true
+
+[cell_mappings]
+    root = client,prelude,toolchains
+    client = codec=codec_v2
+    codec_v2 =
+    prelude = toolchains,config=prelude
+```
+
+In this example `client` can use `codec//:lib` and
+`load("@codec//:defs.bzl", "rule_name")`. It cannot name `codec_v2` directly.
+The root can use `client` and cannot directly use its codec. Every cell can
+refer to itself as `//` or by its canonical name. Each alias points directly
+to a canonical cell. Duplicate aliases and attempts to rename the current
+cell to point elsewhere are errors.
+
+An explicit row replaces inherited aliases and the cell's own
+`[cell_aliases]`. An empty row grants only self access. With
+`[buck2] strict_cell_mappings = true`, cells with no row also get only self
+access. Otherwise a missing row uses the default alias rules. Include the
+names needed by your Prelude, toolchain definitions and other shared rules.
+
+Use `buck2 audit cell --aliases` to inspect the build aliases for the current
+cell. Command-line target patterns also accept all canonical names so you
+can build or inspect a transitive dependency directly. On the command line
+a canonical name takes precedence over a conflicting local alias. This
+resolution applies to command arguments only. The requested target's build
+file and imports keep their own mappings. Target visibility still applies.
 
 ## [external_cells]
 

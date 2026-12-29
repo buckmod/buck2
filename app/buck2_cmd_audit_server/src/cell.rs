@@ -81,11 +81,11 @@ pub(crate) async fn audit_cell(
     fs: &ProjectRoot,
 ) -> buck2_error::Result<BuckMutInsertionMap<String, AbsNormPathBuf>> {
     let cells = ctx.get_cell_resolver().await?;
-    let this_resolver = ctx.get_cell_alias_resolver_for_dir(cwd).await?;
     let mappings: BuckMutInsertionMap<_, _> = {
         if aliases_to_resolve.is_empty() {
             if aliases {
-                this_resolver
+                ctx.get_cell_alias_resolver_for_dir(cwd)
+                    .await?
                     .mappings()
                     .map(|(alias, cell_name)| {
                         (
@@ -112,6 +112,7 @@ pub(crate) async fn audit_cell(
                     .collect()
             }
         } else {
+            let this_resolver = ctx.get_cell_alias_resolver_for_cli(cwd).await?;
             aliases_to_resolve
                 .iter()
                 .map(|alias| {

@@ -32,6 +32,7 @@ use dupe::ResultDupedErrExt;
 use pagable::Pagable;
 use pagable::pagable_typetag;
 
+use crate::legacy_configs::cells::AliasScope;
 use crate::legacy_configs::cells::BuckConfigBasedCells;
 use crate::legacy_configs::dice::HasLegacyConfigs;
 
@@ -47,6 +48,12 @@ pub trait HasCellResolver<'d> {
     ) -> buck2_error::Result<&'d CellAliasResolver>;
 
     async fn get_cell_alias_resolver_for_dir(
+        &mut self,
+        dir: &ProjectRelativePath,
+    ) -> buck2_error::Result<&'d CellAliasResolver>;
+
+    /// Resolve user-supplied command arguments, including canonical transitive labels.
+    async fn get_cell_alias_resolver_for_cli(
         &mut self,
         dir: &ProjectRelativePath,
     ) -> buck2_error::Result<&'d CellAliasResolver>;
@@ -102,7 +109,7 @@ impl<'d> HasCellResolver<'d> for DiceComputations<'d> {
         &mut self,
         cell: CellName,
     ) -> buck2_error::Result<&'d CellAliasResolver> {
-        self.compute(&CellAliasResolverKey(cell))
+        self.compute(&CellAliasResolverKey(cell, AliasScope::Build))
             .await?
             .as_ref()
             .duped_err()
@@ -115,13 +122,25 @@ impl<'d> HasCellResolver<'d> for DiceComputations<'d> {
         let cell = self.get_cell_resolver().await?.find(dir);
         self.get_cell_alias_resolver(cell).await
     }
+
+    async fn get_cell_alias_resolver_for_cli(
+        &mut self,
+        dir: &ProjectRelativePath,
+    ) -> buck2_error::Result<&'d CellAliasResolver> {
+        let cell = self.get_cell_resolver().await?.find(dir);
+        self.compute(&CellAliasResolverKey(cell, AliasScope::CommandLine))
+            .await?
+            .as_ref()
+            .duped_err()
+    }
 }
 
 /// A cell's alias resolver, built within DICE from the alias sections of its buckconfig. Any
 /// computation that resolves a cell alias depends on it.
 #[derive(Clone, Dupe, Display, Debug, Eq, Hash, PartialEq, Allocative, Pagable)]
 #[pagable_typetag(dice::DiceKeyDyn)]
-struct CellAliasResolverKey(CellName);
+#[display("{:?}", self)]
+struct CellAliasResolverKey(CellName, AliasScope);
 
 #[async_trait]
 impl Key for CellAliasResolverKey {
@@ -133,6 +152,12 @@ impl Key for CellAliasResolverKey {
         _cancellations: &CancellationContext,
     ) -> Self::Value {
         let resolver = ctx.get_cell_resolver().await?;
+        let root = ctx.get_legacy_root_config_on_dice().await?;
+        if let Some(aliases) =
+            BuckConfigBasedCells::configured_aliases(resolver, self.0, root.view(ctx), self.1)?
+        {
+            return Ok(aliases);
+        }
         let root_aliases = resolver.root_cell_cell_alias_resolver();
         let config = ctx.get_legacy_config_for_cell(self.0).await?;
         // Cell alias resolvers that are parsed within dice differ from those outside of dice in
