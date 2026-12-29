@@ -36,7 +36,7 @@ pub(crate) async fn server_execute(
             let current_cell_path = cell_resolver.get_cell_path(cwd);
             let cell_alias_resolver = dice_ctx
                 .ctx()
-                .get_cell_alias_resolver(current_cell_path.cell())
+                .get_cell_alias_resolver_for_cli(cwd)
                 .await?;
 
             let path = parse_import_with_config(

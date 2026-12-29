@@ -32,12 +32,10 @@ pub(crate) async fn server_execute(
 ) -> buck2_error::Result<()> {
     server_ctx
         .with_dice_ctx(|server_ctx, dice_ctx| async move {
-            let cell_resolver = dice_ctx.ctx().get_cell_resolver().await?;
             let cwd = server_ctx.working_dir();
-            let current_cell_path = cell_resolver.get_cell_path(cwd);
             let cell_alias_resolver = dice_ctx
                 .ctx()
-                .get_cell_alias_resolver(current_cell_path.cell())
+                .get_cell_alias_resolver_for_cli(cwd)
                 .await?;
 
             let package = parse_package(&command.package, &cell_alias_resolver)?;

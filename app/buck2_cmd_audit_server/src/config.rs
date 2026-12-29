@@ -343,7 +343,7 @@ impl ServerAuditSubcommand for AuditConfigCommand {
             .with_dice_ctx(|server_ctx, ctx| async move {
                 let cwd = server_ctx.working_dir();
                 let cell_resolver = ctx.ctx().get_cell_resolver().await?;
-                let cell_alias_resolver = ctx.ctx().get_cell_alias_resolver_for_dir(cwd).await?;
+                let cell_alias_resolver = ctx.ctx().get_cell_alias_resolver_for_cli(cwd).await?;
 
                 let stdout = stdout.as_writer();
                 let mut renderer: Box<dyn CellConfigRenderer + Send> = match self.output_format() {

@@ -38,11 +38,10 @@ impl<'d> PatternParser<'d> {
     ) -> buck2_error::Result<Self> {
         let cell_resolver = ctx.get_cell_resolver().await?;
 
+        let cell_alias_resolver = ctx.get_cell_alias_resolver_for_cli(cwd).await?;
         let cwd = cell_resolver.get_cell_path(&cwd);
-        let cell_name = cwd.cell();
 
         let target_alias_resolver = ctx.target_alias_resolver().await?;
-        let cell_alias_resolver = ctx.get_cell_alias_resolver(cell_name).await?;
 
         Ok(Self {
             cell_resolver,

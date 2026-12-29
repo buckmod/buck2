@@ -404,7 +404,7 @@ pub(crate) async fn get_dice_query_delegate<'a, 'c: 'a, 'd>(
     let cell_resolver = ctx.get().get_cell_resolver().await?.dupe();
     let cell_alias_resolver = ctx
         .get()
-        .get_cell_alias_resolver_for_dir(working_dir)
+        .get_cell_alias_resolver_for_cli(working_dir)
         .await?
         .dupe();
     let target_alias_resolver = ctx.get().target_alias_resolver().await?.dupe();

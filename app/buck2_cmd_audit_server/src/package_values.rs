@@ -42,7 +42,7 @@ impl ServerAuditSubcommand for PackageValuesCommand {
             .with_dice_ctx(|server_ctx, dice_ctx| async move {
                 let cell_alias_resolver = dice_ctx
                     .ctx()
-                    .get_cell_alias_resolver_for_dir(server_ctx.working_dir())
+                    .get_cell_alias_resolver_for_cli(server_ctx.working_dir())
                     .await?;
 
                 let packages = self

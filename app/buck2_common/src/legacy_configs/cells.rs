@@ -50,6 +50,7 @@ use crate::legacy_configs::path::DEFAULT_PROJECT_CONFIG_SOURCES;
 use crate::legacy_configs::path::DOT_BUCKCONFIG_LOCAL;
 use crate::legacy_configs::path::ExternalConfigSource;
 use crate::legacy_configs::path::ProjectConfigSource;
+use crate::legacy_configs::view::LegacyBuckConfigView;
 
 /// Buckconfigs can partially be loaded from within dice. However, some parts of what makes up the
 /// buckconfig comes from outside the buildgraph, and this type represents those parts.
@@ -242,11 +243,18 @@ impl ExternalBuckconfigData {
     }
 }
 
+#[derive(Clone, Copy, Debug, Dupe, Eq, Hash, PartialEq, Allocative, Pagable)]
+pub(crate) enum AliasScope {
+    Build,
+    CommandLine,
+}
+
 /// The cells of the project and the root cell's config, as read from `.buckconfig`s.
 ///
 /// Cells are defined by the `[cells]` section of the root cell's config alone; the same section
 /// in any other cell's config is ignored. Cell aliases come from `[cell_aliases]`, where the root
-/// cell's aliases apply in every cell and each cell may add its own.
+/// cell's aliases apply by default. A root `[cell_mappings]` entry replaces
+/// both inherited and local aliases for one cell.
 pub struct BuckConfigBasedCells {
     pub cell_resolver: CellResolver,
     pub root_config: LegacyBuckConfig,
@@ -280,6 +288,14 @@ impl BuckConfigBasedCells {
         cwd: &ProjectRelativePath,
     ) -> buck2_error::Result<CellAliasResolver> {
         let cell_name = self.cell_resolver.find(cwd);
+        if let Some(aliases) = Self::configured_aliases(
+            &self.cell_resolver,
+            cell_name,
+            &self.root_config,
+            AliasScope::CommandLine,
+        )? {
+            return Ok(aliases);
+        }
         let cell_path = self.cell_resolver.get(cell_name)?.path();
 
         let follow_includes = false;
@@ -458,6 +474,82 @@ impl BuckConfigBasedCells {
                 args: processed_config_args,
             },
         })
+    }
+
+    /// Reading only the caller's row lets DICE reuse unrelated alias resolvers.
+    pub(crate) fn configured_aliases(
+        cells: &CellResolver,
+        current: CellName,
+        mut root: impl LegacyBuckConfigView,
+        scope: AliasScope,
+    ) -> buck2_error::Result<Option<CellAliasResolver>> {
+        let row = root.get(BuckconfigKeyRef {
+            section: "cell_mappings",
+            property: current.as_str(),
+        })?;
+        let spec = match row.as_deref() {
+            Some(spec) => spec,
+            None => {
+                let strict = root.parse::<bool>(BuckconfigKeyRef {
+                    section: "buck2",
+                    property: "strict_cell_mappings",
+                })?;
+                if !strict.unwrap_or(false) {
+                    return Ok(None);
+                }
+                ""
+            }
+        };
+        let local = Self::mapped_aliases(cells, current, spec)?;
+        if scope == AliasScope::Build {
+            return Ok(Some(local));
+        }
+        // A label printed by a query must round-trip on the command line.
+        let mut aliases: buck2_hash::IntentionallyStdHashMap<_, _> = local
+            .mappings()
+            .map(|(alias, name)| (alias.clone(), name))
+            .collect();
+        for (name, _) in cells.cells() {
+            aliases.insert(NonEmptyCellAlias::new(name.as_str().to_owned())?, name);
+        }
+        Ok(Some(CellAliasResolver::new(current, aliases)?))
+    }
+
+    /// A list of canonical cell names or `alias=canonical` pairs. Destinations
+    /// refer to the global cell table so entries are independent of order.
+    fn mapped_aliases(
+        cells: &CellResolver,
+        current: CellName,
+        spec: &str,
+    ) -> buck2_error::Result<CellAliasResolver> {
+        let mut aliases = buck2_hash::IntentionallyStdHashMap::new();
+        if !spec.trim().is_empty() {
+            for item in spec.split(',').map(str::trim) {
+                let (key, value) = item.split_once('=').unwrap_or((item, item));
+                let key = key.trim();
+                if key
+                    .chars()
+                    .any(|c| c.is_whitespace() || matches!(c, '/' | ':' | '@'))
+                {
+                    return Err(buck2_error::buck2_error!(
+                        buck2_error::ErrorTag::Input,
+                        "Invalid alias `{key}` in [cell_mappings] for cell `{current}`"
+                    ));
+                }
+                let alias = NonEmptyCellAlias::new(key.to_owned())?;
+                let target = CellName::unchecked_new(value.trim())?;
+                cells.get(target).with_buck_error_context(|| {
+                    format!("Invalid mapping `{item}` for cell `{current}`")
+                })?;
+                if aliases.insert(alias, target).is_some() {
+                    return Err(buck2_error::buck2_error!(
+                        buck2_error::ErrorTag::Input,
+                        "Duplicate alias `{key}` in [cell_mappings] for cell `{current}`"
+                    ));
+                }
+            }
+        }
+        CellAliasResolver::new(current, aliases)
     }
 
     pub(crate) fn get_cell_aliases_from_config(
@@ -806,6 +898,90 @@ mod tests {
 
         assert_eq!("other", tp_resolver.resolve("other_alias")?.as_str());
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_per_cell_mapping() -> buck2_error::Result<()> {
+        let mut ops = TestConfigParserFileOps::new(&[
+            (
+                ".buckconfig",
+                indoc!(
+                    r#"
+                        [cells]
+                            root = .
+                            a = a
+                            b = b
+                            lib = lib
+                            legacy = legacy
+                        [cell_mappings]
+                            root = a, b
+                            a = base=lib
+                            b = base=a
+                            lib =
+                    "#
+                ),
+            ),
+            ("a/.buckconfig", "[cell_aliases]\nsibling = b\n"),
+        ])?;
+        let config = BuckConfigBasedCells::testing_parse_with_file_ops(&mut ops, &[]).await?;
+        let cells = &config.cell_resolver;
+        let build = |name| {
+            BuckConfigBasedCells::configured_aliases(
+                cells,
+                CellName::testing_new(name),
+                &config.root_config,
+                super::AliasScope::Build,
+            )
+        };
+        for (name, expected) in [("a", "lib"), ("b", "a")] {
+            let cell = CellName::testing_new(name);
+            let aliases = build(name)?.unwrap();
+            assert_eq!(aliases.resolve("")?, cell);
+            assert_eq!(aliases.resolve(name)?, cell);
+            assert_eq!(aliases.resolve("base")?.as_str(), expected);
+            assert!(aliases.resolve(expected).is_err());
+            assert!(aliases.resolve("sibling").is_err());
+            let cli = config
+                .get_cell_alias_resolver_for_cwd_fast_with_file_ops(
+                    &mut ops,
+                    cells.get(cell)?.path().as_project_relative_path(),
+                )
+                .await?;
+            assert_eq!(cli.resolve("base")?.as_str(), expected);
+            assert_eq!(cli.resolve("lib")?.as_str(), "lib");
+        }
+        assert!(build("lib")?.unwrap().resolve("a").is_err());
+        assert!(build("root")?.unwrap().resolve("lib").is_err());
+        assert!(build("root")?.unwrap().resolve("b").is_ok());
+        assert!(build("legacy")?.is_none());
+        for spec in ["x=a,x=b", "x=unknown", "lib=a", "a,", "=lib", "a/b=lib"] {
+            assert!(
+                BuckConfigBasedCells::mapped_aliases(cells, CellName::testing_new("lib"), spec)
+                    .is_err(),
+                "expected invalid mapping: {spec}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_strict_cell_without_mapping() -> buck2_error::Result<()> {
+        let mut ops = TestConfigParserFileOps::new(&[(
+            ".buckconfig",
+            "[cells]\nroot = .\na = a\nb = b\n[buck2]\nstrict_cell_mappings = true\n",
+        )])?;
+        let config = BuckConfigBasedCells::testing_parse_with_file_ops(&mut ops, &[]).await?;
+        let aliases = BuckConfigBasedCells::configured_aliases(
+            &config.cell_resolver,
+            CellName::testing_new("a"),
+            &config.root_config,
+            super::AliasScope::Build,
+        )?
+        .unwrap();
+        assert_eq!(aliases.resolve("")?.as_str(), "a");
+        assert!(aliases.resolve("b").is_err());
+        assert!(aliases.resolve("root").is_err());
         Ok(())
     }
 

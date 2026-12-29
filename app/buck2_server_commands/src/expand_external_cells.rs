@@ -63,7 +63,7 @@ impl ServerCommandTemplate for ExpandExternalCellsServerCommand {
         let cell_resolver = ctx.ctx().get_cell_resolver().await?;
         let cell_alias_resolver = ctx
             .ctx()
-            .get_cell_alias_resolver_for_dir(server_ctx.working_dir())
+            .get_cell_alias_resolver_for_cli(server_ctx.working_dir())
             .await?;
 
         let cell_aliases: Vec<String> = match &self.req {
