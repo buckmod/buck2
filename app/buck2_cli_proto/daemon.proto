@@ -699,6 +699,9 @@ message BxlRequest {
 
   bool print_stacktrace = 7;
 
+  // Require the bundled module resolver. Return lock output through partial results.
+  bool module_command = 9;
+
   BuildRequest.Uploads final_artifact_uploads = 8;
 }
 

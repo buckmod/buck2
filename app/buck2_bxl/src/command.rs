@@ -125,7 +125,7 @@ impl BxlServerCommand {
     async fn execute(
         &self,
         server_ctx: &dyn ServerCommandContextTrait,
-        _stdout: impl Write + Send,
+        stdout: impl Write + Send,
         dice_ctx: DiceTransaction,
     ) -> buck2_error::Result<buck2_cli_proto::BxlResponse> {
         let bxl_cmd_ctx = self
@@ -176,8 +176,12 @@ impl BxlServerCommand {
             .materialize_artifacts(&dice_ctx, bxl_result.dupe(), &mut streaming_output_writer)
             .await;
 
-        self.emit_outputs(server_ctx, bxl_result, &mut streaming_output_writer)
-            .await?;
+        if self.req.module_command && bxl_cmd_ctx.bxl_label.name == "resolve" {
+            self.emit_outputs(server_ctx, bxl_result, stdout).await?;
+        } else {
+            self.emit_outputs(server_ctx, bxl_result, &mut streaming_output_writer)
+                .await?;
+        }
 
         let error_reports = errors
             .iter()
@@ -216,6 +220,13 @@ impl BxlServerCommand {
             &mut dice_ctx.ctx(),
         )
         .await?;
+
+        if self.req.module_command {
+            crate::bxl::starlark_defs::context::module_sources::require_resolver(
+                &bxl_label,
+                cell_resolver,
+            )?;
+        }
 
         Ok(BxlCommandContext {
             cwd,
