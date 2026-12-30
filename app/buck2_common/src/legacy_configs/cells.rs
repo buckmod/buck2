@@ -19,6 +19,8 @@ use buck2_core::cells::external::ExternalCellOrigin;
 use buck2_core::cells::name::CellName;
 use buck2_core::fs::project::ProjectRoot;
 use buck2_core::fs::project_rel_path::ProjectRelativePath;
+use buck2_core::provider::label::ProvidersLabel;
+use buck2_core::target::label::label::TargetLabel;
 use buck2_error::BuckErrorContext;
 use buck2_fs::paths::abs_path::AbsPath;
 use buck2_fs::paths::forward_rel_path::ForwardRelativePath;
@@ -473,6 +475,30 @@ impl BuckConfigBasedCells {
                 args: processed_config_args,
             },
         })
+    }
+
+    /// Only a binding for this exact target authorizes resolving a dependency in
+    /// the root's build scope. A command-line resolver would expose transitive cells.
+    pub fn label_binding(
+        cells: &CellResolver,
+        mut root: impl LegacyBuckConfigView,
+        alias: &TargetLabel,
+    ) -> buck2_error::Result<Option<ProvidersLabel>> {
+        let Some(value) = root.get(BuckconfigKeyRef {
+            section: "label_bindings",
+            property: &alias.to_string(),
+        })?
+        else {
+            return Ok(None);
+        };
+        let cell = cells.root_cell();
+        let aliases = Self::configured_aliases(cells, cell, root, AliasScope::Build)?;
+        let aliases = aliases
+            .as_ref()
+            .unwrap_or_else(|| cells.root_cell_cell_alias_resolver());
+        ProvidersLabel::parse(&value, cell, cells, aliases)
+            .map(Some)
+            .with_buck_error_context(|| format!("Resolving [label_bindings] `{alias} = {value}`"))
     }
 
     /// Reading only the caller's row lets DICE reuse unrelated alias resolvers.

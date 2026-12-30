@@ -36,6 +36,7 @@ prelude_rule = record(
     supports_incoming_transition = field(bool | None, None),
     is_toolchain_rule = field(bool, False),
     is_configuration_rule = field(bool, False),
+    is_bindable_alias = field(bool, False),
     # TODO(mgd): should be `transition | None`, but `transition` does not work as type.
     cfg = field(typing.Any | None, None),
 )
@@ -103,6 +104,8 @@ def make_rule(spec: prelude_rule, extra_attrs: dict[str, Attr] = dict(), impl_ov
         impl = _unimplemented_impl(name)
     if impl_override != None:
         impl = impl_override
+    if spec.is_bindable_alias:
+        kwargs["is_bindable_alias"] = True
     if spec.uses_plugins != None:
         kwargs["uses_plugins"] = spec.uses_plugins
     if spec.exec_groups != None:

@@ -8,6 +8,7 @@
  * above-listed licenses.
  */
 
+use buck2_core::target::label::label::TargetLabel;
 use buck2_core::target::name::TargetNameRef;
 use buck2_error::BuckErrorContext;
 use buck2_error::internal_error;
@@ -40,6 +41,7 @@ use starlark::typing::TyFunction;
 use starlark::values::Value;
 
 use crate::attrs::AttributeCoerceExt;
+use crate::interpreter::build_context::BuildContext;
 use crate::interpreter::module_internals::ModuleInternals;
 use crate::nodes::check_within_view::check_within_view;
 
@@ -64,6 +66,7 @@ pub trait AttributeSpecExt {
         arg_count: usize,
         internals: &ModuleInternals,
         coercion_ctx: &dyn AttrCoercionContext<'v>,
+        binding_context: Option<&BuildContext>,
     ) -> buck2_error::Result<(&'v TargetNameRef, UnsealedAttrValues)>;
 
     /// Returns a starlark Parameters for the rule callable, but not default values.
@@ -140,6 +143,7 @@ impl AttributeSpecExt for AttributeSpec {
         arg_count: usize,
         internals: &ModuleInternals,
         coercion_ctx: &dyn AttrCoercionContext<'v>,
+        binding_context: Option<&BuildContext>,
     ) -> buck2_error::Result<(&'v TargetNameRef, UnsealedAttrValues)> {
         let (name, indices, mut attr_values) =
             self.start_parse(param_parser, arg_count, internals)?;
@@ -162,6 +166,16 @@ impl AttributeSpecExt for AttributeSpec {
                     })?,
                 None => CoercedValue::Default,
             };
+            // Keep the root's label out of the calling cell's coercion cache.
+            // Store the selected edge as an explicit dep so within_view applies.
+            if let Some(context) = binding_context
+                && attr_name == "actual"
+                && let Some(label) = context
+                    .buckconfigs
+                    .label_binding(context.cell_resolver(), &TargetLabel::new(package, name))?
+            {
+                coerced = CoercedValue::Custom(coercion_ctx.attr_arena().encode_dep(&label)?);
+            }
             if coerced == CoercedValue::Default
                 && let Some(value) = package_default(attr_name, internals)
             {

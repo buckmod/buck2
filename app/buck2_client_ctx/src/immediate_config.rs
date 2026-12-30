@@ -28,6 +28,7 @@ use buck2_core::cells::cell_path::CellPath;
 use buck2_core::cells::cell_root_path::CellRootPathBuf;
 use buck2_core::fs::project::ProjectRoot;
 use buck2_core::soft_error;
+use buck2_core::target::label::label::TargetLabel;
 use buck2_error::BuckErrorContext;
 use buck2_error::BuckErrorOptionContext;
 use buck2_error::internal_error;
@@ -277,6 +278,32 @@ impl<'a> ImmediateConfigContext<'a> {
         Ok(data
             .project_filesystem
             .resolve(data.cell_resolver.resolve_path(path)?))
+    }
+
+    /// The binding key is a target identity, even when the command runs inside a
+    /// dependency whose local cell aliases shadow the workspace's canonical names.
+    pub(crate) fn validate_binding_key(&self, binding: &str) -> buck2_error::Result<()> {
+        let Some((key, _)) = binding.split_once('=') else {
+            return Err(buck2_error::buck2_error!(
+                buck2_error::ErrorTag::Input,
+                "Expected `--bind CELL//PKG:ALIAS=TARGET`, got `{binding}`"
+            ));
+        };
+        let cells = &self.data()?.cell_resolver;
+        let label = TargetLabel::parse(
+            key,
+            cells.root_cell(),
+            cells,
+            cells.root_cell_cell_alias_resolver(),
+        )
+        .with_buck_error_context(|| format!("Invalid canonical alias label `{key}` in `--bind`"))?;
+        if label.to_string() != key {
+            return Err(buck2_error::buck2_error!(
+                buck2_error::ErrorTag::Input,
+                "Use the canonical label `{label}` instead of `{key}` in `--bind`"
+            ));
+        }
+        Ok(())
     }
 
     pub fn resolve_alias_to_path_in_cwd(

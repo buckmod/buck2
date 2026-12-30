@@ -21,6 +21,26 @@ def verify(buck2: Path, work: Path) -> None:
         'load("@hook//:defs.bzl", "data")\ndata(glob(["*.txt"]))\n'
     )
     (source / "file.txt").write_text("archive input\n")
+    (source / ".buckconfig").write_text(
+        "[label_bindings]\npkg//api:chosen = //:private\n"
+    )
+    (source / "api").mkdir()
+    (source / "api/BUCK").write_text(
+        """bindable_alias(name="chosen", actual="hook//:lib", visibility=["PUBLIC"])
+bindable_alias(name="other", actual="hook//:lib")
+alias(name="fixed", actual="hook//:lib")
+"""
+    )
+    (source / "restricted").mkdir()
+    (source / "restricted/BUCK").write_text(
+        'bindable_alias(name="chosen", actual="hook//:lib", within_view=["hook//:lib"])\n'
+    )
+    (source / "escape").mkdir()
+    (source / "escape/BUCK").write_text(
+        'alias(name="read", actual="vendor//:lib")\n'
+    )
+    (source / "import").mkdir()
+    (source / "import/BUCK").write_text('load("@vendor//:defs.bzl", "data")\n')
     archive = work / "pkg.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(source, "release")
@@ -34,13 +54,14 @@ def verify(buck2: Path, work: Path) -> None:
     (root / "adapter/hidden/BUCK").write_text('filegroup(name="bad", srcs=["pkg//:data"])\n')
     (root / "BUCK").write_text('filegroup(name="app", srcs=["pkg//:data"])\n')
 
-    def buck(*args: str, error: str = "") -> None:
+    def buck(*args: str, error: str = "") -> str:
         result = subprocess.run(
             [buck2, *args], cwd=root, text=True, capture_output=True, timeout=120,
             env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"},
         )
         if bool(result.returncode) != bool(error) or error not in result.stderr:
             raise RuntimeError(f"buck2 {args} exited {result.returncode}\n{result.stdout}{result.stderr}")
+        return result.stdout
 
     handler = partial(SimpleHTTPRequestHandler, directory=str(work))
     with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
@@ -84,9 +105,110 @@ target_platform_detector_spec = target://...->prelude//platforms:default
             buck("build", "//:app")
             (root / "BUCK").write_text('filegroup(name="app", srcs=["adapter//:direct"])\n')
             buck("targets", "//:app", error="unknown cell alias")
+            verify_bindings(root, config, buck)
         finally:
             server.shutdown()
             buck("kill")
+
+
+def verify_bindings(root: Path, config: str, buck) -> None:
+    # The root sees front, front sees pkg, and only pkg sees adapter.
+    # The same label hook//:lib names different targets in the root and pkg.
+    config = config.replace("root = .\n", "root = .\nfront = front\nvendor = vendor\n")
+    config = config.replace(
+        "root = pkg,prelude,toolchains",
+        "root = front,hook=vendor,prelude,toolchains\nfront = pkg",
+    )
+    path = root / ".buckconfig"
+    path.write_text(config)
+    (root / "front").mkdir()
+    (root / "front/BUCK").write_text(
+        'alias(name="api", actual="pkg//api:chosen", visibility=["PUBLIC"])\n'
+    )
+    (root / "vendor").mkdir()
+    (root / "vendor/defs.bzl").write_text('data = "private"\n')
+    for cell in ("vendor", "adapter"):
+        (root / cell / "file.txt").write_text(cell)
+        (root / cell / "BUCK").write_text(
+            'export_file(name="lib", src="file.txt", visibility=["PUBLIC"])\n'
+        )
+    (root / "file.txt").write_text("root")
+    (root / "BUCK").write_text(
+        """alias(name="app", actual="front//:api", visibility=["PUBLIC"])
+export_file(name="lib", src="file.txt", visibility=["PUBLIC"])
+export_file(name="private", src="file.txt")
+"""
+    )
+
+    def built(*flags: str) -> str:
+        output = buck("build", "//:app", "--show-simple-output", *flags).strip()
+        return (root / output).read_text()
+
+    def edge(target: str, *flags: str) -> set[str]:
+        return set(buck("uquery", f"deps({target}, 1)", *flags).splitlines()) - {target}
+
+    key = "pkg//api:chosen"
+    bound = ("--bind", f"{key}=hook//:lib")
+    assert built() == "adapter"
+    assert built(*bound) == "vendor"
+    assert edge(key, *bound) == {"vendor//:lib"}
+    assert "vendor//:lib" in buck("cquery", "deps(//:app)", *bound)
+    assert edge("pkg//api:other", *bound) == {"adapter//:lib"}
+    assert edge("pkg//api:fixed", "--bind=pkg//api:fixed=//:lib") == {"adapter//:lib"}
+    assert built() == "adapter"
+
+    path.write_text(config + f"\n[label_bindings]\n{key} = //:lib\n")
+    assert built() == "root"
+    assert built(*bound) == "vendor"
+    assert built(*bound, "--bind", f"{key}=") == "adapter"
+    assert built(*bound, "--bind", f"{key}=//:lib") == "root"
+    assert built() == "root"
+    overrides = root / "overrides.bcfg"
+    overrides.write_text(f"[label_bindings]\n{key} = //:lib\n")
+    config_file = ("--config-file", str(overrides))
+    assert built(*bound, *config_file) == "root"
+    assert built(*config_file, *bound) == "vendor"
+
+    buck("targets", "pkg//escape:read", *bound, error="unknown cell alias")
+    buck("targets", "pkg//import:", *bound, error="unknown cell alias")
+    buck("build", "//:app", "--bind", f"{key}=adapter//:lib", error="unknown cell alias")
+    buck("build", "//:app", "--bind", f"{key}=//:private", error="is not visible")
+    buck("build", "//:app", "--bind", f"{key}=//:app", error="cycle")
+    buck("build", "//:app", "--bind", f"{key}=:lib", error="must be absolute")
+    buck("build", "//:app", "--bind", f"{key}=//...", error="target literal")
+    buck("build", "//:app", "--bind", "bad=//:lib", error="canonical alias label")
+    buck("build", "//:app", "--bind", "//api:chosen=//:lib", error="canonical label")
+    buck("build", "//:app", "--bind", key, error="Expected `--bind")
+    buck("build", "//:app", "--bind", f"{key}=vendor//:lib", error="unknown cell alias")
+    buck(
+        "targets",
+        "pkg//restricted:chosen",
+        "--bind",
+        "pkg//restricted:chosen=hook//:lib",
+        error="within_view",
+    )
+    # An attribute default would grant a within_view exemption.
+    (root / "invalid").mkdir()
+    (root / "invalid/defs.bzl").write_text(
+        """def _impl(ctx):
+    return ctx.attrs.actual.providers
+
+bad = rule(
+    impl = _impl,
+    attrs = {"actual": attrs.dep(default = "//:lib")},
+    is_bindable_alias = True,
+)
+"""
+    )
+    (root / "invalid/BUCK").write_text('load(":defs.bzl", "bad")\nbad(name="bad")\n')
+    buck("targets", "//invalid:bad", error="required `actual` attribute")
+
+    # Revoking the root alias invalidates a previously successful binding.
+    path.write_text(config.replace("hook=vendor,", ""))
+    buck("build", "//:app", *bound, error="unknown cell alias")
+    assert built() == "adapter"
+    path.write_text(config.replace("root = front,hook=vendor,prelude,toolchains", ""))
+    buck("targets", key, *bound, error="unknown cell alias")
 
 
 if __name__ == "__main__":

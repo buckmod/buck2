@@ -28,6 +28,8 @@ use buck2_interpreter::types::rule::FROZEN_PROMISE_ARTIFACT_MAPPINGS_GET_IMPL;
 use buck2_interpreter::types::rule::FROZEN_RULE_GET_IMPL;
 use buck2_interpreter::types::transition::TransitionValue;
 use buck2_node::attrs::attr::Attribute;
+use buck2_node::attrs::attr_type::AttrTypeInner;
+use buck2_node::attrs::attr_type::dep::DepAttrTransition;
 use buck2_node::attrs::spec::AttributeId;
 use buck2_node::attrs::spec::AttributeSpec;
 use buck2_node::bzl_or_bxl_path::BzlOrBxlPath;
@@ -130,6 +132,7 @@ pub struct StarlarkRuleCallable<'v> {
     ungrouped_arg_attrs: Vec<AttributeId>,
     /// This kind of the rule, e.g. whether it can be used in configuration context.
     rule_kind: RuleKind,
+    is_bindable_alias: bool,
     /// The raw docstring for this rule
     docs: Option<String>,
     /// When evaluating rule function, take only the `name` argument, ignore the others.
@@ -176,6 +179,10 @@ enum RuleError {
         "Rule defined with both `is_configuration_rule` and `is_toolchain_rule`, these options are mutually exclusive"
     )]
     IsConfigurationAndToolchain,
+    #[error(
+        "A bindable alias must be a normal rule with a required `actual` attribute of type `attrs.dep()`"
+    )]
+    InvalidBindableAlias,
     #[error("`rule` can only be declared in bzl files")]
     RuleNotInBzl,
     #[error("Cannot specify `cfg` and `supports_incoming_transition` at the same time")]
@@ -253,6 +260,7 @@ impl<'v> StarlarkRuleCallable<'v> {
         doc: &str,
         is_configuration_rule: bool,
         is_toolchain_rule: bool,
+        is_bindable_alias: bool,
         uses_plugins: Vec<PluginKind>,
         execution_groups: Vec<ExecutionGroup>,
         artifact_promise_mappings: Option<ArtifactPromiseMappings<'v>>,
@@ -359,6 +367,16 @@ impl<'v> StarlarkRuleCallable<'v> {
             &tool_marks,
             !uses_plugins.is_empty(),
         )?;
+        if is_bindable_alias {
+            let valid_actual = attributes.attribute("actual").is_some_and(|attr| {
+                attr.default_as_ref().is_none()
+                    && matches!(&attr.coercer().0.inner, AttrTypeInner::Dep(dep)
+                        if matches!(dep.transition, DepAttrTransition::Identity(_)))
+            });
+            if rule_kind != RuleKind::Normal || !valid_actual {
+                return Err(RuleError::InvalidBindableAlias.into());
+            }
+        }
         let ty = Ty::ty_function(attributes.ty_function());
 
         Ok(StarlarkRuleCallable {
@@ -369,6 +387,7 @@ impl<'v> StarlarkRuleCallable<'v> {
             ty,
             cfg,
             rule_kind,
+            is_bindable_alias,
             uses_plugins,
             execution_groups,
             default_execution_group,
@@ -400,6 +419,7 @@ impl<'v> StarlarkRuleCallable<'v> {
             None,
             None,
             doc,
+            false,
             false,
             false,
             Vec::new(),
@@ -797,6 +817,7 @@ impl<'v> Freeze<'v> for StarlarkRuleCallable<'v> {
             ignore_attrs_for_profiling: self.ignore_attrs_for_profiling,
             artifact_promise_mappings,
             ungrouped_arg_attrs: self.ungrouped_arg_attrs,
+            is_bindable_alias: self.is_bindable_alias,
         })
     }
 }
@@ -824,6 +845,7 @@ pub struct FrozenStarlarkRuleCallable<'v> {
     #[starlark_pagable(pagable)]
     ty: Ty,
     ignore_attrs_for_profiling: bool,
+    is_bindable_alias: bool,
     artifact_promise_mappings: Option<FrozenArtifactPromiseMappings<'v>>,
     /// See `StarlarkRuleCallable::ungrouped_arg_attrs`.
     #[starlark_pagable(pagable)]
@@ -894,7 +916,10 @@ impl<'v> StarlarkType<'v> for StarlarkRuleCallableView<'v> {
         this.signature.parser(args, eval, |param_parser, eval| {
             // The body of the callable returned by `rule()`.
             // Records the target in this package's `TargetMap`.
-            let internals = ModuleInternals::from_context(eval, this.rule.rule_type.name())?;
+            let context = BuildContext::from_context(eval)?;
+            let internals = context
+                .additional
+                .require_build(this.rule.rule_type.name())?;
             let coercion_ctx = MemoizedCoercionCtx {
                 base: internals.attr_coercion_context(),
                 memo: &InterpreterExtraValue::get(eval.module())?.coerce_memo,
@@ -904,6 +929,7 @@ impl<'v> StarlarkType<'v> for StarlarkRuleCallableView<'v> {
                 internals.package(),
                 internals,
                 &coercion_ctx,
+                this.is_bindable_alias.then_some(context),
                 param_parser,
                 arg_count,
                 this.ignore_attrs_for_profiling,
@@ -1058,6 +1084,8 @@ pub fn register_rule_function(builder: &mut GlobalsBuilder) {
     /// * `is_toolchain_rule` - the rule defines toolchains. Other targets depend on its targets
     ///   through `attrs.toolchain_dep()`. A rule cannot be both a configuration rule and a
     ///   toolchain rule.
+    /// * `is_bindable_alias` - let the root workspace bind the target's required `actual`
+    ///   dependency through `[label_bindings]`.
     /// * `uses_plugins` - the plugin kinds whose plugins the rule reads with `ctx.plugins`.
     /// * `exec_groups` - the execution groups that the exec deps and actions of the rule can
     ///   be put in.
@@ -1078,6 +1106,7 @@ pub fn register_rule_function(builder: &mut GlobalsBuilder) {
         #[starlark(require = named, default = "")] doc: &str,
         #[starlark(require = named, default = false)] is_configuration_rule: bool,
         #[starlark(require = named, default = false)] is_toolchain_rule: bool,
+        #[starlark(require = named, default = false)] is_bindable_alias: bool,
         #[starlark(require = named, default = EmptyList)] uses_plugins: ValueOf<
             'v,
             StarlarkListOrTuple<'v, StarlarkPluginKindView<'v>>,
@@ -1097,6 +1126,7 @@ pub fn register_rule_function(builder: &mut GlobalsBuilder) {
             doc,
             is_configuration_rule,
             is_toolchain_rule,
+            is_bindable_alias,
             uses_plugins
                 .try_items::<StarlarkPluginKindView>()
                 .map(|arg| Ok(arg?.expect_bound()?))

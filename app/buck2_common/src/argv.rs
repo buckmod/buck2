@@ -154,6 +154,7 @@ impl ExpandedArgvBuilder {
 /// Parsed config flag value extracted from argv.
 pub enum ConfigFlagValue {
     ConfigFlag(String),
+    LabelBinding(String),
     ConfigFile(String),
     Modifier(String),
     TargetPlatforms(String),
@@ -197,6 +198,10 @@ pub fn parse_config_flags(
                         state = State::Matched("-c");
                         None
                     }
+                    "--bind" => {
+                        state = State::Matched("--bind");
+                        None
+                    }
                     "--config-file" => {
                         state = State::Matched("--config-file");
                         None
@@ -222,6 +227,9 @@ pub fn parse_config_flags(
                     v if v.starts_with("-c") => Some(ConfigFlagValue::ConfigFlag(
                         v.split_at("-c".len()).1.trim().to_owned(),
                     )),
+                    v if let Some(binding) = v.strip_prefix("--bind=") => {
+                        Some(ConfigFlagValue::LabelBinding(binding.to_owned()))
+                    }
                     v if v.starts_with("--config-file=") => Some(ConfigFlagValue::ConfigFile(
                         v.split_at("--config-file=".len()).1.to_owned(),
                     )),
@@ -248,6 +256,7 @@ pub fn parse_config_flags(
                     state = State::None;
                     match flag {
                         "-c" => Some(ConfigFlagValue::ConfigFlag(value.to_owned())),
+                        "--bind" => Some(ConfigFlagValue::LabelBinding(value.to_owned())),
                         "--config-file" => Some(ConfigFlagValue::ConfigFile(value.to_owned())),
                         "-m" => Some(ConfigFlagValue::Modifier(value.to_owned())),
                         "--target-platforms" => {
@@ -286,6 +295,7 @@ pub fn get_representative_config_flags(expanded_argv: &ExpandedArgv) -> Vec<Stri
             None => {
                 let formatted = match flag_value {
                     ConfigFlagValue::ConfigFlag(v) => format!("-c {v}"),
+                    ConfigFlagValue::LabelBinding(v) => format!("--bind {v}"),
                     ConfigFlagValue::ConfigFile(v) => format!("--config-file {v}"),
                     ConfigFlagValue::Modifier(v) => format!("-m {v}"),
                     ConfigFlagValue::TargetPlatforms(v) => format!("--target-platforms {v}"),
@@ -363,6 +373,9 @@ mod tests {
         argv.push("section.option2=value".to_owned());
         argv.push("--config=section.option3=value".to_owned());
         argv.push("-c=section.option4=value".to_owned());
+        argv.push("--bind".to_owned());
+        argv.push("codec//:z=//:system".to_owned());
+        argv.push("--bind=codec//:z=peer//:other".to_owned());
         argv.push("--config-file=//1.bcfg".to_owned());
         argv.push("--config-file".to_owned());
         argv.push("//2.bcfg".to_owned());
@@ -395,6 +408,8 @@ mod tests {
                 "-c section.option2=value",
                 "-c section.option3=value",
                 "-c section.option4=value",
+                "--bind codec//:z=//:system",
+                "--bind codec//:z=peer//:other",
                 "--config-file //1.bcfg",
                 "--config-file //2.bcfg",
                 "-m //bar:baz",

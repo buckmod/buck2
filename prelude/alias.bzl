@@ -67,6 +67,42 @@ alias = prelude_rule(
     ),
 )
 
+bindable_alias = prelude_rule(
+    name = "bindable_alias",
+    impl = alias_impl,
+    is_bindable_alias = True,
+    docs = """
+        A `bindable_alias()` forwards the providers of `actual`. The root workspace
+        can replace this dependency by binding the canonical label of the alias
+        in `[label_bindings]`. Buck2 resolves the replacement in the root cell and
+        checks visibility from the alias.
+    """,
+    examples = """
+        ```
+        # codec//:compression
+        bindable_alias(
+            name = "compression",
+            actual = "zlib//:zlib",
+        )
+
+        # In the root .buckconfig
+        # [label_bindings]
+        # codec//:compression = //system:zlib
+        ```
+    """,
+    attrs = (
+        {
+            "actual": attrs.dep(
+                pulls_and_pushes_plugins = plugins.All,
+                doc = "The dependency in the declaring cell when the workspace supplies no binding.",
+            ),
+        }
+        | buck.licenses_arg()
+        | buck.labels_arg()
+        | buck.contacts_arg()
+    ),
+)
+
 configured_alias = prelude_rule(
     name = "configured_alias",
     impl = configured_alias_impl,

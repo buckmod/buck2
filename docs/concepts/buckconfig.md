@@ -463,6 +463,69 @@ a canonical name takes precedence over a conflicting local alias. This
 resolution applies to command arguments only. The requested target's build
 file and imports keep their own mappings. Target visibility still applies.
 
+## [label_bindings]
+
+A library can let the workspace choose one of its dependencies. For example,
+a codec might build zlib from source by default, while an application supplies
+a target that links the system zlib. Declare a `bindable_alias` in the
+library's `BUCK` file and depend on it like any other target.
+
+```python
+# codec_v2//:compression
+bindable_alias(
+    name = "compression",
+    actual = "zlib//:zlib",
+)
+
+cxx_library(
+    name = "codec",
+    srcs = ["codec.c"],
+    deps = [":compression"],
+    visibility = ["PUBLIC"],
+)
+```
+
+The library resolves `actual` using its own cell mapping. In this example
+`codec_v2` needs a mapping for `zlib`. To choose an implementation for the
+workspace, put the following entry in the root `.buckconfig`.
+
+```ini
+[label_bindings]
+    codec_v2//:compression = //system:zlib
+```
+
+The key is the **canonical** target label, including the cell name from
+`[cells]`. This lets the root address an alias in a transitive dependency.
+Use the label printed by `buck2 uquery`, even when a build file names the
+cell through a local alias. Keys are matched exactly when a bindable alias
+is loaded. Entries for ordinary rules and unmatched keys have no effect.
+
+The value is an absolute target or subtarget label resolved with the root
+cell's **build** mapping. Here `//system:zlib` belongs to the root cell.
+The selected target must be visible to `codec_v2//:compression` and satisfy
+its `within_view`. The binding adds only this dependency edge. The library
+keeps its original mappings for all labels and `load()` calls. Bindings in
+a dependency's own `.buckconfig` have no effect.
+
+Use `--bind` to override a binding for one invocation. The last value for a
+key wins. An empty value restores the library's choice.
+
+```sh
+buck2 build //:app --bind codec_v2//:compression=vendor//:zlib
+buck2 build //:app --bind codec_v2//:compression=
+buck2 uquery 'deps(codec_v2//:compression, 1)'
+```
+
+Buck2 selects the edge while loading the alias, so both `uquery` and
+`cquery` see the selected dependency. The alias forwards the dependency's
+providers in the caller's target configuration. To vary the implementation
+by platform, bind to a target such as `alias(actual = select(...))` in the
+root project. The binding itself applies to all configurations.
+
+A binding leaves the module graph and lockfile unchanged. With Buckmod,
+keep the library's default dependency in its manifest and declare any
+additional provider cells in the root project.
+
 ## [external_cells]
 
 Declares cells whose contents Buck2 fetches instead of reading them from the
