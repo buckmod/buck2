@@ -16,7 +16,10 @@ cd demo
 ```
 
 Copier derives the Buckmod name from the directory. Override it with
-`--data project_name=calc`. Keep the launcher, `.copier-answers.yml`,
+`--data project_name=calc`. It resolves Registry versions by default using
+the template's exact release records. Pass `--data dependency_source=git`
+to use the commits pinned by the starter repository. Copier remembers
+the source in `.copier-answers.yml`. Keep this file, `./buck2`, `./buckmod`,
 `MODULE.bzl` and the lock under `.buckconfig.d/` in Git.
 For updates between template tags, review the new revision, run
 `uvx copier update --trust` in a clean checkout and inspect the diff.
@@ -25,8 +28,8 @@ To [use published versions](https://github.com/buckmod/buckmod/blob/main/docs/wo
 edit the selectors or their bindings in `MODULE.bzl`. Finish the file with
 one `module(...)` call. Buck2 predeclares source constructors and disables
 `load()` in this file.
-Run `buckmod sync` from the project root with the
-[Rust CLI](https://github.com/buckmod/buckmod/blob/main/docs/cli.md).
+Run `./buckmod sync` from the project root. The starter includes the
+[CLI launcher](https://github.com/buckmod/buckmod/blob/main/docs/cli.md#install-the-cli).
 Use `--registry URL` for a custom catalog. Commit the declaration and the lock.
 Subsequent checks replay exact records in the lock.
 Repeat the import when adding releases that the lock does not contain.
@@ -34,7 +37,7 @@ Repeat the import when adding releases that the lock does not contain.
 The root owns `PACKAGE`, `buck/config.bzl`, `buck/toolchains` and `[bxl_aliases]`.
 It selects `rules_cpp_toolchain` and `cpp_devtools` as development dependencies.
 The bundled Prelude registers the C++ module rules. Build a locked checkout
-directly. After editing Git pins or the launcher, run
+directly. After changing Git pins or `./buck2`, run
 `./buck2 mod resolve` and `./buck2 mod check`. Use the build's configuration
 overrides for verification. Verify `./buck2 bxl compdb -- --help` after changing
 providers. The root selects the BXL entries from `cpp_devtools`. The
@@ -42,8 +45,9 @@ toolchain independently supplies `bxl explain` through `cxx_rules`.
 Test [external consumption](deps.md#consume-a-module-library-from-another-repository)
 from another workspace when a library exposes public targets.
 
-For pinned Linux SDKs, see [direct release records](https://github.com/buckmod/buckmod/blob/main/docs/toolchains.md#use-direct-sources)
-or [project SDK profiles](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#build-for-linux-with-a-pinned-sdk).
+For pinned Linux SDKs, install the [optional clangup adapter](https://github.com/buckmod/buck2-cpp-starter/tree/main/examples/clangup)
+and switch the `compiler_inputs` load in `buck/rules.bzl`.
+Review [project SDK profiles](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#build-for-linux-with-a-pinned-sdk).
 Use the Buckmod skill for changes to resolution and cell mappings.
 
 ## Select the compiler
@@ -55,9 +59,13 @@ driver, scanner and runtime compatible. On macOS also verify that Clang
 can find the Apple SDK. For GCC, check that the installation provides
 module scanning and the standard library module sources.
 
-The starter registers `cpp_toolchains()` in `buck/toolchains/TOOLCHAINS`
-and constraints in `buck/toolchains/config/TOOLCHAINS`. The project adapter
-in `buck/rules.bzl` passes compiler, cache and SDK choices explicitly.
+The starter's `buck/rules.bzl` shares a settings value between the
+constraint declarations in `buck/toolchains/config/TOOLCHAINS` and
+`clang_toolchain` or `gcc_toolchain`. The project opts into
+`project_settings` and `project_options`. Override these defaults at
+registration and pass the same compiler prefix or distribution to
+Prelude's `module_toolchain`. Register Python, genrule and test tools
+separately in `buck/toolchains/TOOLCHAINS`.
 `PACKAGE` registers the modifier constructor only in the root. Keep its
 loads local to the project or Prelude. Inspect the configured result
 with `./buck2 bxl explain -- --target root//app:app`. A custom workspace
@@ -99,10 +107,11 @@ Use `cxx_test` for a native test runner.
 For inline tests, see the [Buckmod example](https://github.com/buckmod/buckmod/blob/main/tests/fixtures/inline/library.bzl).
 The library macro checks `get_cell_name() == get_root_cell_name()`
 before constructing test labels. Top-level `load` statements run before
-that check, so keep development-only cells out of them. In Debug the
-library uses `ENABLE_TEST` and a module-specific mtest section. Only the
-unit runner forces extraction of the archive members. In Release the
-public API test still runs. When imported, the library needs neither
+that check, so keep development-only cells out of them. Declare a project `unit_tests` constraint
+and select it in the debug preset. When enabled, the library uses `ENABLE_TEST`
+and a module-specific mtest section. Only the unit runner forces extraction
+of the archive members. Keep the public API test available in release builds.
+When imported, the library needs neither
 the runner nor the workspace's development dependencies.
 
 ## Declare targets and sources
@@ -161,7 +170,9 @@ cxx_module_binary(
 
 ## Configurations and variants
 
-Customize the starter presets in the root `PACKAGE`.
+Use the [configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model)
+to distinguish a project preset from the effective configuration of a
+target. Customize starter presets in the root `PACKAGE`.
 
 ```python
 load("//buck:config.bzl", "cpp_config")
@@ -186,14 +197,28 @@ built-in aliases and fully qualified constraint labels.
   configuration. A package with Release defaults may build as Release directly and as
   Debug through a Debug application. Consider a transition when a dependency must use a
   fixed configuration.
-- Prelude selects ordinary library objects according to link requirements. Clang module
-  producers use PIC consistently within a configuration. The `debug` preset selects debug
-  hardening and disables LTO. The `release` preset selects `opt` and fast hardening.
-  Clang uses ThinLTO for Release. GCC selects `full_lto` (`-flto`), libstdc++, BFD
-  and libgcc. Apply overrides such as `-m no_lto` after the preset.
-- The toolchain defaults to C++23. Choose `standard = "20"` or `standard = "26"` in
-  `cpp_toolchains`. On Linux, Clang's `llvm_runtime`
-  combines libc++, LLD, compiler-rt, and libgcc_s. `system_runtime` switches several
+- Treat the preset as an alias. The final configuration contains individual
+  settings. `-m opt` affects optimization alone. `-m release` selects speed,
+  disabled assertions and debug information off, with ThinLTO and fast
+  libc++ hardening for Clang or full LTO for GCC. Apply `-m symbols` and
+  `-m no_lto` after the preset for optimized, debuggable native objects.
+  On Linux Clang, `split_dwarf` and `symbols` occupy the same axis.
+- For `-m asan -m ubsan`, check both compile and link flags. UBSan is
+  independent of the primary sanitizer. MSan on Linux Clang requires a
+  dedicated `msan_runtime` target with memory instrumentation. The
+  toolchain selects the variant before dropping any application axes
+  requested by its supplier. Inspect the runtime projection with
+  `./buck2 bxl explain -m msan -- --target root//app:app` when using the
+  clangup adapter. Keep the target SDK and platform. Verify the standard
+  module source and BMI in the full application configuration.
+- Prelude selects ordinary library objects according to link requirements.
+  Clang module producers use PIC consistently within a configuration.
+  GCC uses libstdc++, BFD and libgcc.
+- The starter selects C++23. Set `standard = "20"` or `standard = "26"`
+  in the project's `cpp_toolchains` call.
+  On Linux, Clang's `llvm_runtime`
+  combines libc++, LLD, compiler-rt and automatic unwinder selection.
+  `system_runtime` switches several
   settings together. `libstdcxx` changes only the standard library. Check system linker
   support for LTO and use `-m lld` or `-m no_lto` if needed.
 - `CxxToolchainInfo` from `toolchains//:cxx` supplies the compiler, archiver,

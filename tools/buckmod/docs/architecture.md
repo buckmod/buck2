@@ -39,10 +39,11 @@ decides which compiler outputs to request.
 | How to check coding style, run lint or explain rebuilds | The optional `cpp_devtools` BXL queries and the project's Clang configuration |
 | How to expose externally built headers and libraries | Project-owned Prelude targets |
 
-The root loads `rules_cpp_toolchain` as a development dependency.
-Projects with existing platforms can register the module tools alongside
-their C++ toolchains. Configuration presets, default sanitizers and formatting
-policy belong to the consuming project.
+The C++ starter loads `rules_cpp_toolchain` as a development dependency.
+Its [configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model)
+lets the root project define presets and choose instrumentation. Projects
+with existing platforms can register the module tools alongside their
+C++ toolchains.
 
 ## Configure a producer independently of its consumers
 

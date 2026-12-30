@@ -11,8 +11,10 @@ Prefer the project's `./buck2`. Run examples from the root and replace `//app:ap
 
 Inspect cells in `.buckconfig`, root and package `PACKAGE` files, toolchain registrations,
 and the target's `BUCK` file. Find how the project configures `toolchains//:cxx` and
-`toolchains//:modules`. The starter defines `-m debug` and other
-presets in `buck/config.bzl`. Follow the existing workspace's configuration. For version differences,
+`toolchains//:modules`. Use the
+[configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model)
+to interpret the starter's presets and modifiers in `buck/config.bzl`.
+Follow the existing workspace's configuration. For version differences,
 consult local macro definitions and `./buck2 <command> --help`.
 
 Create a [Buckmod workspace](references/workspace.md#buckmod-workspaces)
@@ -22,12 +24,15 @@ Use the executable `buck2` asset from a [fork release](https://github.com/buckmo
 to update the project launcher. Check `./buck2 --version` and `./buck2 mod check`
 and commit the launcher with any required lock changes.
 
-The starter defaults to Git cells. Check `MODULE.bzl` and the committed
-`.buckconfig.d/modules.lock`. The root loads `rules_cpp_toolchain` and
+The starter also pins `./buckmod` for dependency edits and registry access.
+Copier defaults to exact Registry releases and includes the records
+for initial resolution. Pass `--data dependency_source=git` for Git pins.
+Check `MODULE.bzl` and the committed `.buckconfig.d/modules.lock`.
+The root loads `rules_cpp_toolchain` and
 `cpp_devtools` as development dependencies. Prelude supplies the module rules.
 Build a locked checkout directly with the project launcher. Regenerate
-the lock with `./buck2 mod resolve` after changing Git pins or the launcher.
-Import missing registry records with `buckmod sync`. Use `./buck2 mod check`
+the lock with `./buck2 mod resolve` after changing Git pins or `./buck2`.
+Import missing registry records with `./buckmod sync`. Use `./buck2 mod check`
 to verify the committed file and effective mappings before building in CI.
 Inspect `./buck2 mod explain cxx_rules` for rule selection and
 `./buck2 bxl explain -- --target root//app:app` for compiler settings.
@@ -135,8 +140,11 @@ project configuration. For workspace presets see `buck/config.bzl`.
 The `buck2-cpp-starter` template declares BXL aliases. Check the provider
 in `.buckconfig` before changing a command. Consult `cpp_devtools` for
 source checks and editor queries, `rules_cpp_toolchain` for runtime
-selection and Buckmod for dependency changes. Review SDK selections in
-`buck/sdk.bzl` and digests in `buck/pins.json`. A profile edit affects builds directly.
+selection and Buckmod for dependency changes. Inspect the settings and
+runtime for the same modifiers used in the build, for example
+`./buck2 bxl explain -m release -m symbols -- --target root//app:app`.
+For the optional clangup adapter,
+review `buck/sdk.bzl` and `buck/pins.json`. Profile edits affect builds directly.
 
 - Read [workspace configuration](references/workspace.md) when creating or integrating a
   project, declaring `cxx_module`, `cxx_module_binary`, or native Prelude targets, or
