@@ -53,6 +53,43 @@ atomic replacement. If malformed configuration blocks startup, `buck2 mod
 recover` saves the lock as `modules.lock.bak` before starting any daemon.
 Restore a known good version or resolve again with the required records.
 
+## Release records
+
+When a workspace needs an exact release that its locks do not supply,
+`buck2 mod resolve --records FILE` takes a project-relative JSON file.
+Each key contains a package identity and an exact version. Each value
+is a `ReleaseRecord`. A registry client or a local tool can supply this
+map in one invocation.
+
+```json
+{
+  "acme/log@1": {
+    "url": "https://example.org/log-1.tar.gz",
+    "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "strip_prefix": "log-1",
+    "deps": {"wire": "acme/codec@2"},
+    "platform": ["prelude"]
+  },
+  "acme/codec@2": {
+    "git": "https://example.org/codec.git",
+    "commit": "0123456789abcdef0123456789abcdef01234567"
+  }
+}
+```
+
+Use `url` and `sha256` with an optional `strip_prefix` for archives, or
+`git` and `commit` for Git trees. A root `checkout()` can supply local
+files for a metadata-only record. The optional `deps` map binds aliases
+to exact requirements. The optional `platform` list names infrastructure
+cells the package imports. Buck2 rejects unknown fields on reachable
+records. Catalog clients own discovery metadata and transport.
+
+[Release lookup](buckmod/internal/closure.bzl) combines the existing
+lock, the public records of direct sources and the import. Supply every
+missing record needed by the public and workspace graphs. Conflicting
+definitions of a requested key fail resolution. Unrelated keys stay
+out of the lock. Subsequent resolutions can replay the locked records.
+
 ## Named modules
 
 See the [rule reference](tools/buckmod/docs/reference.md),
@@ -96,10 +133,15 @@ Swift objects still use `extra_link_input`.
 
 The upstream baseline is `meta/buck2` tag `2026-12-15`. Merge a reviewed
 upstream revision into `buckmod`, keeping changes to cell loading, the
-client, the bundled resolver and Prelude separate. When updating Buckmod,
-run `python3 tools/buckmod/sync.py ../buckmod` from this checkout. Review
-the diff under `buckmod/` and rebuild. Run the tests above and
-`python3 ../buckmod/tools/check_bundle.py "$BUCK2"` before tagging a release.
+client, the bundled resolver and Prelude separate.
+
+Edit the resolver in [`buckmod/`](buckmod). [The native command](app/buck2_client/src/commands/module.rs)
+invokes [`mod.bxl`](buckmod/mod.bxl). The [bundle build](app/buck2_external_cells_bundled/build.rs)
+tracks that directory, so rebuild the executable after editing Starlark.
+Run the commands at the top of this guide against the rebuilt binary.
+[Command verification](tools/buckmod/verify_commands.py) runs the
+[resolver tests](tools/buckmod/resolve.bxl) against its bundled cell.
+The release workflow runs this check on each platform before packaging.
 
 ## Publish and install a release
 

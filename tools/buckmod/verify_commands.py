@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -112,6 +113,8 @@ buckmod = root
 prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
 """
     )
+    shutil.copyfile(Path(__file__).with_name("resolve.bxl"), root / "resolve.bxl")
+    buck("bxl", "//resolve.bxl:test")
     (root / "probe.bxl").write_text(
         """def _source(ctx):
     ctx.module_sources.read_lock({"git": "file:///unavailable", "commit": "0"*40})
