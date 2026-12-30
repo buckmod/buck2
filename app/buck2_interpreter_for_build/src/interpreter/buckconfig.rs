@@ -13,9 +13,13 @@ use std::fmt;
 use std::sync::Arc;
 
 use allocative::Allocative;
+use buck2_common::legacy_configs::cells::BuckConfigBasedCells;
 use buck2_common::legacy_configs::configs::LegacyBuckConfig;
 use buck2_common::legacy_configs::dice::OpaqueLegacyBuckConfigOnDice;
 use buck2_common::legacy_configs::key::BuckconfigKeyRef;
+use buck2_core::cells::CellResolver;
+use buck2_core::provider::label::ProvidersLabel;
+use buck2_core::target::label::label::TargetLabel;
 use dice::DiceComputations;
 use hashbrown::HashTable;
 use starlark::any::ProvidesStaticType;
@@ -46,6 +50,12 @@ pub(crate) struct BuckConfigsCache<'v> {
 }
 
 pub trait BuckConfigsViewForStarlark {
+    fn label_binding(
+        &mut self,
+        cells: &CellResolver,
+        alias: &TargetLabel,
+    ) -> buck2_error::Result<Option<ProvidersLabel>>;
+
     fn read_current_cell_config(
         &mut self,
         key: BuckconfigKeyRef,
@@ -145,6 +155,14 @@ impl<'a> LegacyBuckConfigsForStarlark<'a> {
         Ok(value)
     }
 
+    pub(crate) fn label_binding(
+        &self,
+        cells: &CellResolver,
+        alias: &TargetLabel,
+    ) -> buck2_error::Result<Option<ProvidersLabel>> {
+        self.configs_view.borrow_mut().label_binding(cells, alias)
+    }
+
     /// Find the buckconfig entry.
     pub(crate) fn current_cell_get<'v>(
         &self,
@@ -192,6 +210,14 @@ impl<'a, 'd> ConfigsOnDiceViewForStarlark<'a, 'd> {
 }
 
 impl BuckConfigsViewForStarlark for ConfigsOnDiceViewForStarlark<'_, '_> {
+    fn label_binding(
+        &mut self,
+        cells: &CellResolver,
+        alias: &TargetLabel,
+    ) -> buck2_error::Result<Option<ProvidersLabel>> {
+        BuckConfigBasedCells::label_binding(cells, self.root_buckconfig.view(self.ctx), alias)
+    }
+
     fn read_current_cell_config(
         &mut self,
         key: BuckconfigKeyRef,
@@ -222,6 +248,14 @@ impl LegacyConfigsViewForStarlark {
 }
 
 impl BuckConfigsViewForStarlark for LegacyConfigsViewForStarlark {
+    fn label_binding(
+        &mut self,
+        cells: &CellResolver,
+        alias: &TargetLabel,
+    ) -> buck2_error::Result<Option<ProvidersLabel>> {
+        BuckConfigBasedCells::label_binding(cells, &self.root_cell_config, alias)
+    }
+
     fn read_current_cell_config(
         &mut self,
         key: BuckconfigKeyRef,

@@ -8,11 +8,13 @@
  * above-listed licenses.
  */
 
+use buck2_core::target::label::label::TargetLabel;
 use buck2_core::target::name::TargetNameRef;
 use buck2_error::BuckErrorContext;
 use buck2_error::internal_error;
 use buck2_hash::IntentionallyStdHashMap;
 use buck2_node::attrs::arena::AttrToken;
+use buck2_node::attrs::arena::AttrWord;
 use buck2_node::attrs::attr::Attribute;
 use buck2_node::attrs::attr::CoercedValue;
 use buck2_node::attrs::coerced::kinds;
@@ -40,6 +42,7 @@ use starlark::typing::TyFunction;
 use starlark::values::Value;
 
 use crate::attrs::AttributeCoerceExt;
+use crate::interpreter::build_context::BuildContext;
 use crate::interpreter::module_internals::ModuleInternals;
 use crate::nodes::check_within_view::check_within_view;
 
@@ -64,7 +67,8 @@ pub trait AttributeSpecExt {
         arg_count: usize,
         internals: &ModuleInternals,
         coercion_ctx: &dyn AttrCoercionContext<'v>,
-    ) -> buck2_error::Result<(&'v TargetNameRef, UnsealedAttrValues)>;
+        binding_context: Option<&BuildContext>,
+    ) -> buck2_error::Result<(&'v TargetNameRef, UnsealedAttrValues, Option<AttrWord>)>;
 
     /// Returns a starlark Parameters for the rule callable, but not default values.
     fn signature<'v>(&self, rule_name: String) -> ParametersSpec<Value<'v>>;
@@ -140,12 +144,14 @@ impl AttributeSpecExt for AttributeSpec {
         arg_count: usize,
         internals: &ModuleInternals,
         coercion_ctx: &dyn AttrCoercionContext<'v>,
-    ) -> buck2_error::Result<(&'v TargetNameRef, UnsealedAttrValues)> {
+        binding_context: Option<&BuildContext>,
+    ) -> buck2_error::Result<(&'v TargetNameRef, UnsealedAttrValues, Option<AttrWord>)> {
         let (name, indices, mut attr_values) =
             self.start_parse(param_parser, arg_count, internals)?;
 
         let package = internals.buildfile_path().package();
 
+        let mut overridden_actual = None;
         for (attr_name, attr_idx, attribute) in indices {
             let configurable = attr_is_configurable(attr_name);
 
@@ -162,6 +168,21 @@ impl AttributeSpecExt for AttributeSpec {
                     })?,
                 None => CoercedValue::Default,
             };
+            // Keep the root's label out of the calling cell's coercion cache.
+            // Store the selected edge as an explicit dep so within_view applies.
+            if let Some(context) = binding_context
+                && attr_name == "actual"
+                && let Some(label) = context
+                    .buckconfigs
+                    .label_binding(context.cell_resolver(), &TargetLabel::new(package, name))?
+            {
+                // Preserve the declaration for queries outside the dependency traversal.
+                let CoercedValue::Custom(original) = coerced else {
+                    return Err(internal_error!("Missing required `actual` dependency"));
+                };
+                overridden_actual = Some(internals.with_attr_arena_builder(|b| b.root(original)));
+                coerced = CoercedValue::Custom(coercion_ctx.attr_arena().encode_dep(&label)?);
+            }
             if coerced == CoercedValue::Default
                 && let Some(value) = package_default(attr_name, internals)
             {
@@ -213,7 +234,7 @@ impl AttributeSpecExt for AttributeSpec {
             })?;
         }
 
-        Ok((name, attr_values))
+        Ok((name, attr_values, overridden_actual))
     }
 
     /// Returns a starlark Parameters for the rule callable, but not default values.

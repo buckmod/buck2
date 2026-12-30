@@ -23,6 +23,7 @@ use starlark::eval::ParametersParser;
 use starlark::values::Value;
 
 use crate::call_stack::StarlarkCallStackWrapper;
+use crate::interpreter::build_context::BuildContext;
 use crate::interpreter::module_internals::ModuleInternals;
 use crate::nodes::attr_spec::AttributeSpecExt;
 
@@ -39,6 +40,7 @@ pub trait UnsealedTargetNodeExt: Sized {
         package: Arc<Package>,
         internals: &ModuleInternals,
         coercion_ctx: &dyn AttrCoercionContext<'v>,
+        binding_context: Option<&BuildContext>,
         param_parser: &mut ParametersParser<'v, '_>,
         arg_count: usize,
         ignore_attrs_for_profiling: bool,
@@ -70,6 +72,7 @@ impl UnsealedTargetNodeExt for UnsealedTargetNode {
             package,
             label,
             attributes,
+            overridden_actual: None,
             call_stack: None,
             package_cfg_modifiers,
             test_config_unification_rollout: internals
@@ -85,6 +88,7 @@ impl UnsealedTargetNodeExt for UnsealedTargetNode {
         package: Arc<Package>,
         internals: &ModuleInternals,
         coercion_ctx: &dyn AttrCoercionContext<'v>,
+        binding_context: Option<&BuildContext>,
         param_parser: &mut ParametersParser<'v, '_>,
         arg_count: usize,
         ignore_attrs_for_profiling: bool,
@@ -99,9 +103,13 @@ impl UnsealedTargetNodeExt for UnsealedTargetNode {
             );
         }
 
-        let (target_name, attributes) =
-            rule.attributes
-                .parse_params(param_parser, arg_count, internals, coercion_ctx)?;
+        let (target_name, attributes, overridden_actual) = rule.attributes.parse_params(
+            param_parser,
+            arg_count,
+            internals,
+            coercion_ctx,
+            binding_context,
+        )?;
         let package_name = internals.buildfile_path().package();
 
         let label = TargetLabel::new(package_name.dupe(), target_name);
@@ -112,6 +120,7 @@ impl UnsealedTargetNodeExt for UnsealedTargetNode {
             package,
             label,
             attributes,
+            overridden_actual,
             call_stack: call_stack
                 .map(StarlarkCallStackWrapper)
                 .map(StarlarkCallStack::new),

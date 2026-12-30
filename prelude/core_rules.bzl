@@ -9,6 +9,7 @@
 load(
     "@prelude//:alias.bzl",
     alias_spec = "alias",
+    bindable_alias_spec = "bindable_alias",
     configured_alias_spec = "configured_alias",
     toolchain_alias_spec = "toolchain_alias",
     versioned_alias_spec = "versioned_alias",
@@ -32,6 +33,7 @@ load("@prelude//zip_file:zip_file.bzl", zip_file_spec = "zip_file")
 # "core" (together with the configuration rules) and "shell".
 specs = {
     "alias": alias_spec,
+    "bindable_alias": bindable_alias_spec,
     "build_variants": build_variants_spec,
     "command_alias": command_alias_spec,
     "configured_alias": configured_alias_spec,

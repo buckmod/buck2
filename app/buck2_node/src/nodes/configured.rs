@@ -74,6 +74,7 @@ use crate::call_stack::StarlarkTargetCallStackRoot;
 use crate::configuration::resolved::ConfigurationSettingKey;
 use crate::configuration::resolved::MatchedConfigurationSettingKeys;
 use crate::configuration::resolved::MatchedConfigurationSettingKeysWithCfg;
+use crate::nodes::attributes::BINDING;
 use crate::nodes::attributes::DEPS;
 use crate::nodes::attributes::EXECUTION_GROUP_PLATFORMS;
 use crate::nodes::attributes::EXECUTION_PLATFORM;
@@ -823,6 +824,10 @@ impl<'a> ConfiguredTargetNodeBodyRef<'a> {
 
     pub fn special_attr_or_none(self, key: &str) -> Option<ConfiguredAttr> {
         match key {
+            BINDING if self.node.forward_target().is_none() => self
+                .target_node()
+                .binding_status()
+                .map(|s| ConfiguredAttr::String(StringLiteral(s.into()))),
             TYPE => Some(ConfiguredAttr::String(StringLiteral(
                 self.node.rule_type().name().into(),
             ))),
@@ -896,11 +901,9 @@ impl<'a> ConfiguredTargetNodeBodyRef<'a> {
         self,
         filter: impl Fn(&str) -> bool,
     ) -> impl Iterator<Item = (&'a str, ConfiguredAttr)> {
-        let execution_group_platforms = filter(EXECUTION_GROUP_PLATFORMS)
-            .then(|| self.execution_group_platforms_as_attr())
-            .flatten();
         [
             TYPE,
+            BINDING,
             DEPS,
             INPUTS,
             PACKAGE,
@@ -908,17 +911,11 @@ impl<'a> ConfiguredTargetNodeBodyRef<'a> {
             TARGET_CONFIGURATION,
             EXECUTION_PLATFORM,
             PLUGINS,
+            EXECUTION_GROUP_PLATFORMS,
         ]
         .into_iter()
         .filter(move |key| filter(key))
-        .map(move |key| {
-            (
-                key,
-                // use unwrap here, if fail here it means we iter over a key not in the match list from `special_attr_or_none`
-                self.special_attr_or_none(key).unwrap(),
-            )
-        })
-        .chain(execution_group_platforms.map(|v| (EXECUTION_GROUP_PLATFORMS, v)))
+        .filter_map(move |key| self.special_attr_or_none(key).map(|attr| (key, attr)))
     }
 
     /// Not implemented via [`Self::filter_attrs`]: the trivial filter would

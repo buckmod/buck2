@@ -201,6 +201,10 @@ pub struct CommonBuildConfigurationOptions {
     )]
     pub config_values: Vec<String>,
 
+    /// Bind a canonical alias label to a dependency visible to the root cell.
+    #[clap(long = "bind", value_name = "CELL//PKG:ALIAS=TARGET")]
+    pub label_bindings: Vec<String>,
+
     #[clap(
         value_name = "PATH",
         long = "config-file",
@@ -245,10 +249,8 @@ pub struct CommonBuildConfigurationOptions {
 }
 
 impl CommonBuildConfigurationOptions {
-    /// Produces a single, ordered list of config overrides. A `ConfigOverride`
-    /// represents either a file, passed via `--config-file`, or a config value,
-    /// passed via `-c`/`--config`. The relative order of those are important,
-    /// hence they're merged into a single list.
+    /// The merged list of config overrides preserves the order of `--config-file`, `-c`/`--config` and `--bind`.
+    /// Later arguments take precedence for the same key.
     pub fn config_overrides(
         &self,
         matches: BuckArgMatches<'_>,
@@ -329,6 +331,17 @@ impl CommonBuildConfigurationOptions {
 
         let mut ordered_merged_configs: Vec<(usize, ConfigOverride)> = config_file_args;
         ordered_merged_configs.extend(config_values_args);
+        for (index, binding) in with_indices(&self.label_bindings, "label_bindings", matches)? {
+            immediate_ctx.validate_binding_key(binding)?;
+            ordered_merged_configs.push((
+                index,
+                ConfigOverride {
+                    cell: Some(String::new()),
+                    config_override: format!("label_bindings.{binding}"),
+                    config_type: ConfigType::Value as i32,
+                },
+            ));
+        }
         ordered_merged_configs.sort_by_key(|(lhs_index, _)| *lhs_index);
 
         Ok(ordered_merged_configs
@@ -357,6 +370,7 @@ impl CommonBuildConfigurationOptions {
     pub fn default_ref() -> &'static Self {
         static DEFAULT: CommonBuildConfigurationOptions = CommonBuildConfigurationOptions {
             config_values: vec![],
+            label_bindings: vec![],
             config_files: vec![],
             fake_host: None,
             fake_arch: None,
@@ -371,6 +385,7 @@ impl CommonBuildConfigurationOptions {
     pub fn reuse_current_config_and_preemptible_ref() -> &'static Self {
         static OPTS: CommonBuildConfigurationOptions = CommonBuildConfigurationOptions {
             config_values: vec![],
+            label_bindings: vec![],
             config_files: vec![],
             fake_host: None,
             fake_arch: None,
@@ -578,6 +593,11 @@ impl<'a> BuckArgMatches<'a> {
                     let source = match flag_value {
                         ConfigFlagValue::ConfigFlag(v) => {
                             RepresentativeConfigFlagSource::ConfigFlag(v)
+                        }
+                        ConfigFlagValue::LabelBinding(v) => {
+                            RepresentativeConfigFlagSource::ConfigFlag(format!(
+                                "label_bindings.{v}"
+                            ))
                         }
                         ConfigFlagValue::ConfigFile(v) => {
                             RepresentativeConfigFlagSource::ConfigFile(v)
