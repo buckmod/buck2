@@ -62,7 +62,7 @@ pub(crate) fn require_resolver(
     {
         match label.name.as_str() {
             "resolve" | "check" => return Ok(ResolverAccess::Sources),
-            "graph" | "explain" => return Ok(ResolverAccess::LockedGraph),
+            "graph" | "explain" | "inspect" => return Ok(ResolverAccess::LockedGraph),
             _ => {}
         }
     }

@@ -1,6 +1,6 @@
 """Select one version or source per package identity and bind cell aliases."""
 
-load(":identity.bzl", "edges", "selection")
+load(":identity.bzl", "cell", "edges", "selection")
 load(":validate.bzl", "bind_imports", "check_deps", "check_entry", "check_root")
 
 def _requests(owner, deps):
@@ -145,7 +145,11 @@ def _cycle(nodes):
     return None
 
 def _bind(m, nodes):
+    # Owners cannot contain dots, but an unqualified name can match a
+    # qualified package's cell. Reject the pair before building the lock.
     for name, node in nodes.items():
+        if "/" in name and cell(name) in nodes:
+            return "Cell name conflict: {} and {} both select {}".format(name, cell(name), cell(name))
         entry = node.entry
         bindings = bind_imports(
             name,

@@ -1,6 +1,7 @@
 """Exercise BXL aliases, tracked file reads and native module resolution."""
 
 import fcntl
+import json
 import os
 import shutil
 import subprocess
@@ -92,9 +93,7 @@ read = bxl_main(impl = _read, cli_args = {"path": cli_args.string()})
     buck(*read, "root//tools/version", error="Crosses a nested cell")
 
 
-def modules(root, buck):
-    subdir = root / "subdir"
-    subdir.mkdir()
+def module_config(root):
     config = root / ".buckconfig"
     config.write_text(
         """[cells]
@@ -113,6 +112,13 @@ buckmod = root
 prelude = toolchains,config=prelude,ovr_config=prelude,fbcode=none,fbcode_macros=none,fbsource=none,buck=none
 """
     )
+    return config
+
+
+def modules(root, buck):
+    subdir = root / "subdir"
+    subdir.mkdir()
+    config = module_config(root)
     shutil.copyfile(Path(__file__).with_name("resolve.bxl"), root / "resolve.bxl")
     buck("bxl", "//resolve.bxl:test")
     (root / "probe.bxl").write_text(
@@ -122,7 +128,7 @@ source = bxl_main(impl = _source, cli_args = {})
 """
     )
     help_text = buck("mod", "--help")
-    assert "resolve" in help_text and "recover" in help_text
+    assert all(name in help_text for name in ("resolve", "recover", "inspect"))
     buck("bxl", "//probe.bxl:source", error="Only the bundled resolver")
     manifest = root / "MODULE.bzl"
     lock = root / ".buckconfig.d/modules.lock"
@@ -147,10 +153,21 @@ source = bxl_main(impl = _source, cli_args = {})
         + "a" * 40
         + '"}}'
     )
+    workspace = config.read_text()
+    config.write_text(workspace.replace("[cells]", "[cells]\nacme.lib = vendor"))
+    buck("mod", "resolve", "--records", "records.json", error="workspace already defines acme.lib")
+    assert lock.read_bytes() == initial
+    config.write_text(workspace)
     buck("mod", "resolve", "--records", "records.json")
     (root / "records.json").unlink()
     buck("mod", "check")
-    assert "wire=_bmr_acme__lib" in lock.read_text()
+    installed = lock.read_bytes()
+    assert b"wire=acme.lib" in installed
+    manifest.write_text('module("app", deps={"wire":"acme/lib@1", "acme.lib":"1"})\n')
+    flat = {"git": "https://example.org/flat.git", "commit": "b" * 40}
+    (root / "records.json").write_text(json.dumps({"acme.lib@1": flat}))
+    buck("mod", "resolve", "--records", "records.json", error="Cell name conflict")
+    assert lock.read_bytes() == installed
 
     lib = root / "lib" / ".buckconfig.d"
     lib.mkdir(parents=True)
@@ -161,6 +178,7 @@ source = bxl_main(impl = _source, cli_args = {})
     buck("mod", "check")
     assert "sample" in buck("mod", "graph")
     assert "local lib" in buck("mod", "explain", "sample")
+    assert buck("mod", "inspect", "sample", "--targets", cwd=subdir) == ""
     updated = lock.read_bytes()
     nested.write_text("invalid")
     buck("mod", "resolve", error="Missing public lock")
@@ -180,12 +198,186 @@ source = bxl_main(impl = _source, cli_args = {})
         .read_text()
         .replace("source = bxl_main", "resolve = bxl_main")
     )
+    buck("mod", "inspect", "sample", error="Only the bundled resolver")
     buck("mod", "resolve", error="Only the bundled resolver")
     buck("bxl", "buckmod//mod.bxl:resolve", error="Only the bundled resolver")
     assert lock.read_bytes() == updated
 
 
+def inspect(root, buck):
+    config = module_config(root)
+    lib = root / "lib"
+    sub = lib / "extras"
+    sub.mkdir(parents=True)
+    (lib / "BUCK").write_text(
+        """load("@prelude//toolchains:genrule.bzl", "system_genrule_toolchain")
+filegroup(name = "z", visibility = ["PUBLIC"])
+filegroup(name = "private")
+filegroup(name = "restricted", visibility = ["//extras/..."])
+cxx_library(name = "a", visibility = ["PUBLIC"])
+system_genrule_toolchain(name = "tool", visibility = ["PUBLIC"])
+constraint_setting(name = "setting", visibility = ["PUBLIC"])
+alias(name = "plain", actual = ":private")
+bindable_alias(name = "compression", actual = "sub//:api")
+"""
+    )
+    (sub / "PACKAGE").write_text('package(visibility = ["PUBLIC"])\n')
+    (sub / "BUCK").write_text('filegroup(name = "more")\n')
+    limited = lib / "limited"
+    limited.mkdir()
+    (limited / "PACKAGE").write_text(
+        'package(visibility = ["//limited/..."])\nenforce_visibility_intersection()\n'
+    )
+    (limited / "BUCK").write_text(
+        'filegroup(name = "internal", visibility = ["PUBLIC"])\n'
+    )
+
+    manifest = root / "MODULE.bzl"
+    manifest.write_text(
+        'module("app", deps={"wire": "acme/lib@1"}, '
+        'overrides={"acme/lib": checkout("lib")})\n'
+    )
+    origin = {"git": "file:///unavailable", "commit": "a" * 40}
+    records = {
+        "acme/lib@1": {
+            **origin,
+            "deps": {"sub": "acme/base@1"},
+            "platform": ["prelude", "toolchains"],
+        },
+        "acme/base@1": origin,
+    }
+    (root / "records.json").write_text(json.dumps(records))
+    buck("mod", "inspect", "wire", error="Missing .buckconfig.d/modules.lock")
+    buck("mod", "resolve", "--records", "records.json")
+    lock = root / ".buckconfig.d/modules.lock"
+    installed = lock.read_bytes()
+
+    def query(*args):
+        return json.loads(buck("mod", *args, "--json"))
+
+    def targets(name):
+        return buck("mod", "inspect", name, "--targets").splitlines()
+
+    # The transitive source is unavailable. Offline queries and inspection of
+    # the local parent must not fetch its dependencies or run analysis.
+    manifest.unlink()
+    assert query("graph")["root"] == {"wire": "acme/lib"}
+    base = query("explain", "acme/base")
+    assert base["aliases"] == [] and base["alias"] is None
+    expected = ["wire//:a", "wire//:z", "wire//extras:more"]
+    assert targets("wire") == targets("acme/lib") == expected
+    result = query("inspect", "wire")
+    assert result == query("inspect", "acme/lib")
+    assert result["cell"] == "acme.lib"
+    assert result["alias"] == "wire" and result["override"]
+    assert result["targets"] == [
+        {"label": label, "rule": rule}
+        for label, rule in zip(expected, ["cxx_library", "filegroup", "filegroup"])
+    ]
+    key = "acme.lib//:compression"
+    declared = "acme.base//:api"
+    assert result["bindings"] == [
+        {"label": key, "default": declared, "actual": declared, "overridden": False}
+    ]
+    assert "bindings" not in query("inspect", "wire", "--targets")
+    assert "Public targets" in buck("mod", "inspect", "wire")
+    assert query("inspect", "wire", "--bindings")["bindings"] == result["bindings"]
+    assert "targets" not in query("inspect", "wire", "--bindings")
+    assert query("inspect", "wire", "--bindings", "--targets") == result
+    assert key in buck("mod", "inspect", "wire", "--bindings")
+    buck("mod", "inspect", "missing", error="Unknown module")
+
+    # Reuse the lock but observe changes to the selected checkout's BUCK files.
+    (sub / "BUCK").write_text('filegroup(name = "changed")\n')
+    assert targets("wire") == expected[:2] + ["wire//extras:changed"]
+    assert lock.read_bytes() == installed
+
+    # A transitive cell can provide a binding even when its build targets
+    # are unavailable to the root. The rule name need not be bindable_alias.
+    base_dir = root / "base"
+    base_dir.mkdir()
+    (base_dir / "defs.bzl").write_text(
+        """def _forward(ctx):
+    return ctx.attrs.actual.providers
+slot = rule(impl = _forward, attrs = {"actual": attrs.dep()}, is_bindable_alias = True)
+"""
+    )
+    source = base_dir / "BUCK"
+    source.write_text(
+        """load(":defs.bzl", "slot")
+filegroup(name = "fallback")
+filegroup(name = "other")
+slot(name = "backend", actual = select({"DEFAULT": ":fallback"}))
+bindable_alias(name = "api", actual = ":backend", visibility = ["PUBLIC"])
+"""
+    )
+    manifest.write_text(
+        'module("app", deps={"wire": "acme/lib@1"}, '
+        'dev_deps={"test_wire": "acme/lib@1"}, '
+        'overrides={"acme/lib": checkout("lib"), "acme/base": checkout("base")})\n'
+    )
+    buck("mod", "resolve", "--records", "records.json")
+    assert query("explain", "acme/lib")["aliases"] == ["test_wire", "wire"]
+    assert (
+        targets("acme/lib")
+        == targets("test_wire")
+        == [
+            "test_wire//:a",
+            "test_wire//:z",
+            "test_wire//extras:changed",
+        ]
+    )
+    assert targets("wire")[0] == "wire//:a"
+    key = "acme.base//:backend"
+    result = query("inspect", "acme/base")
+    assert result["alias"] is None
+    assert result["targets"] == [{"label": declared, "rule": "bindable_alias"}]
+    assert [b["label"] for b in result["bindings"]] == [declared, key]
+    assert "transitive" in buck("mod", "inspect", "acme/base")
+    default = result["bindings"][1]["default"]
+    assert "fallback" in str(default)
+
+    installed = lock.read_bytes()
+    config.write_text(config.read_text() + f"\n[label_bindings]\n{key} = wire//:z\n")
+
+    def binding(*args):
+        return query("inspect", "acme/base", "--bindings", *args)["bindings"][1]
+
+    assert binding() == {
+        "label": key,
+        "default": default,
+        "actual": "acme.lib//:z",
+        "overridden": True,
+    }
+    assert binding("--bind", key + "=") == result["bindings"][1]
+    assert binding("--bind", key + "=test_wire//:a")["actual"] == "acme.lib//:a"
+    assert binding()["actual"] == "acme.lib//:z"
+    assert "override: acme.lib//:z" in buck("mod", "inspect", "acme/base")
+    assert query("explain", "acme/base")["alias"] is None
+    assert set(buck("uquery", f"deps({key}, 1)").splitlines()) == {
+        key,
+        "acme.lib//:z",
+    }
+    source.write_text(source.read_text().replace('":fallback"', '":other"'))
+    assert "other" in str(binding()["default"])
+
+    # A binding can explicitly select the original target.
+    with (lib / "BUCK").open("a") as f:
+        f.write('bindable_alias(name = "direct", actual = ":z")\n')
+    direct = "acme.lib//:direct"
+    equal = query("inspect", "wire", "--bind", direct + "=wire//:z")
+    assert equal["bindings"][-1] == {
+        "label": direct,
+        "default": "acme.lib//:z",
+        "actual": "acme.lib//:z",
+        "overridden": True,
+    }
+    assert lock.read_bytes() == installed
+    (root / "BUCK").write_text(f'alias(name = "invalid", actual = "{declared}")\n')
+    buck("targets", "//:invalid", error="unknown cell alias")
+
+
 if __name__ == "__main__":
-    for test in (aliases, modules):
+    for test in (aliases, modules, inspect):
         with TemporaryDirectory() as directory:
             verify(Path(sys.argv[1]).resolve(), Path(directory).resolve(), test)

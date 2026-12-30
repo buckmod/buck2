@@ -42,6 +42,8 @@ pub struct Rule {
     pub rule_type: RuleType,
     /// The kind of rule, e.g. configuration or otherwise.
     pub rule_kind: RuleKind,
+    /// The root workspace can replace this rule's required `actual` dependency.
+    pub is_bindable_alias: bool,
     /// Transition to apply to the target.
     pub cfg: RuleIncomingTransition,
     /// The plugin kinds that are used by the target

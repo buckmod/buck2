@@ -9,15 +9,21 @@
  */
 
 //! Module queries use bundled BXL. Only the client changes the workspace lock.
-use super::BxlCommand;
+use std::fs;
+use std::fs::File;
+use std::io;
+use std::io::Write;
+use std::path::Path;
+use std::path::PathBuf;
+
 use async_trait::async_trait;
 use buck2_client_ctx::common::CommonBuildConfigurationOptions;
 use buck2_client_ctx::common::target_cfg::TargetCfgOptions;
-use buck2_client_ctx::events_ctx::{PartialResultCtx, PartialResultHandler};
+use buck2_client_ctx::events_ctx::PartialResultCtx;
+use buck2_client_ctx::events_ctx::PartialResultHandler;
 use clap::Parser;
-use std::fs::{self, File};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+
+use super::BxlCommand;
 
 #[derive(Debug, Parser)]
 #[clap(about = "Resolve and inspect workspace modules")]
@@ -43,6 +49,39 @@ struct Import {
     config: Options,
 }
 
+#[derive(Debug, clap::Args)]
+struct Query {
+    /// Emit a single JSON object.
+    #[arg(long)]
+    json: bool,
+    #[command(flatten)]
+    config: Options,
+}
+
+#[derive(Debug, clap::Args)]
+struct Module {
+    /// Root dependency alias or package identity.
+    name: String,
+    #[command(flatten)]
+    query: Query,
+}
+
+impl Query {
+    fn into_options(self, args: &mut Vec<String>) -> Options {
+        if self.json {
+            args.extend(["--json".into(), "true".into()]);
+        }
+        self.config
+    }
+}
+
+impl Module {
+    fn into_options(self, args: &mut Vec<String>) -> Options {
+        args.extend(["--name".into(), self.name]);
+        self.query.into_options(args)
+    }
+}
+
 #[derive(Debug, clap::Subcommand)]
 enum Action {
     /// Atomically regenerate .buckconfig.d/modules.lock.
@@ -52,12 +91,19 @@ enum Action {
     /// Verify the lock and effective workspace configuration.
     Check(Options),
     /// Print the installed dependency graph offline.
-    Graph(Options),
+    Graph(Query),
     /// Explain a locked source, its aliases and requests offline.
-    Explain {
-        name: String,
+    Explain(Module),
+    /// Query a locked module's public targets and workspace binding points.
+    Inspect {
+        /// List public target labels (canonical labels for transitive dependencies).
+        #[arg(long)]
+        targets: bool,
+        /// Show binding keys, declared defaults and workspace overrides.
+        #[arg(long)]
+        bindings: bool,
         #[command(flatten)]
-        config: Options,
+        module: Module,
     },
 }
 
@@ -74,7 +120,8 @@ impl ModCommand {
 
     pub fn prepare(self, root: &Path) -> io::Result<Option<BxlCommand>> {
         let mut invocation = Invocation::ReadOnly;
-        let (function, options, args) = match self.action {
+        let mut args = Vec::new();
+        let (function, options) = match self.action {
             Action::Recover => {
                 let _guard = writer(root)?;
                 let path = lock_path(root)?;
@@ -90,20 +137,34 @@ impl ModCommand {
             }
             Action::Resolve(i) => {
                 invocation = Invocation::Resolve(Box::new(Lock::open(root, i.records.as_deref())?));
-                ("resolve", i.config, i.records.map(|s| ("--records", s)))
+                if let Some(path) = i.records {
+                    args.extend(["--records".into(), path]);
+                }
+                ("resolve", i.config)
             }
-            Action::Check(c) => ("check", c, None),
-            Action::Graph(c) => ("graph", c, None),
-            Action::Explain { name, config } => ("explain", config, Some(("--name", name))),
+            Action::Check(c) => ("check", c),
+            Action::Graph(q) => ("graph", q.into_options(&mut args)),
+            Action::Explain(m) => ("explain", m.into_options(&mut args)),
+            Action::Inspect {
+                targets,
+                bindings,
+                module,
+            } => {
+                if targets {
+                    args.extend(["--targets".into(), "true".into()]);
+                }
+                if bindings {
+                    args.extend(["--bindings".into(), "true".into()]);
+                }
+                ("inspect", module.into_options(&mut args))
+            }
         };
         let label = format!("buckmod//mod.bxl:{function}");
         let mut cmd = BxlCommand::parse_from(["bxl", &label]);
         cmd.common_ops.config_opts = options.config;
         cmd.target_cfg = options.targets;
         cmd.module = Some(invocation);
-        if let Some((key, value)) = args {
-            cmd.bxl_opts.bxl_args = vec![key.into(), value];
-        }
+        cmd.bxl_opts.bxl_args = args;
         Ok(Some(cmd))
     }
 }

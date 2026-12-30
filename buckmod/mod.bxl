@@ -1,9 +1,9 @@
-"""Resolve direct sources from their public locks in one BXL invocation."""
+"""Resolve workspace modules and inspect the installed selection."""
 
 load("//:defs.bzl", "module")
 load("//internal:closure.bzl", "consume", "inputs", "direct_sources")
 load("//internal:commands.bxl", "run")
-load("//internal:inspect.bzl", "inspect")
+load("//internal:inspect.bzl", _explain = "explain", _graph = "graph", _inspect = "inspect")
 load("//internal:lock.bzl", "active_config")
 load("//internal:validate.bzl", "check_root")
 
@@ -11,10 +11,6 @@ _ACTIVE = active_config()
 
 def _command(command):
     def impl(ctx):
-        if command in ["graph", "explain"]:
-            inspect(ctx, ctx.cli_args.name if command == "explain" else None)
-            return
-
         sources = ctx.module_sources
         manifest = module(**sources.manifest())
         imported = {}
@@ -39,11 +35,20 @@ def _command(command):
     args = {}
     if command == "resolve":
         args = {"records": cli_args.string(default = "")}
-    elif command == "explain":
-        args = {"name": cli_args.string()}
     return bxl_main(impl = impl, cli_args = args)
 
 resolve = _command("resolve")
 check = _command("check")
-graph = _command("graph")
-explain = _command("explain")
+
+_QUERY = {"json": cli_args.bool(False)}
+_MODULE = _QUERY | {"name": cli_args.string()}
+
+graph = bxl_main(impl = _graph, cli_args = _QUERY)
+explain = bxl_main(impl = _explain, cli_args = _MODULE)
+inspect = bxl_main(
+    impl = _inspect,
+    cli_args = _MODULE | {
+        "targets": cli_args.bool(False),
+        "bindings": cli_args.bool(False),
+    },
+)

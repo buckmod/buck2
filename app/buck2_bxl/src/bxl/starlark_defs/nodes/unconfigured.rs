@@ -11,6 +11,7 @@
 use std::convert::Infallible;
 
 use allocative::Allocative;
+use buck2_build_api::bxl::unconfigured_attribute::OwnedCoercedAttrExt;
 use buck2_build_api::bxl::unconfigured_attribute::StarlarkCoercedAttr;
 use buck2_hash::BuckMutInsertionMap;
 use buck2_interpreter::types::cell_path::StarlarkCellPath;
@@ -220,6 +221,31 @@ impl<'v> StarlarkValue<'v> for StarlarkTargetNode {
         heap: Heap<'v>,
     ) -> starlark::Result<StringValue<'v>> {
         Ok(heap.alloc(AllocStrIntern(this.0.rule_kind().as_str())))
+    }
+
+    /// True when the target has unrestricted visibility, including PACKAGE constraints.
+    #[starlark(attribute)]
+    fn is_public(this: &StarlarkTargetNode) -> starlark::Result<bool> {
+        Ok(this.0.is_public()?)
+    }
+
+    /// True when the workspace can bind the target's `actual` dependency.
+    #[starlark(attribute)]
+    fn is_bindable_alias(this: &StarlarkTargetNode) -> starlark::Result<bool> {
+        Ok(this.0.rule.is_bindable_alias)
+    }
+
+    /// The original `actual` value if the workspace replaced it, otherwise `None`.
+    /// Use `get_attr("actual")` for the current unconfigured dependency.
+    #[starlark(attribute)]
+    fn overridden_actual(
+        this: &StarlarkTargetNode,
+        heap: Heap<'v>,
+    ) -> starlark::Result<NoneOr<Value<'v>>> {
+        match this.0.overridden_actual() {
+            Some(value) => Ok(NoneOr::Other(value.to_value(this.0.label().pkg(), heap)?)),
+            None => Ok(NoneOr::None),
+        }
     }
 
     /// Gets the target's special attr `oncall`

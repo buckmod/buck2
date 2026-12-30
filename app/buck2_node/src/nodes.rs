@@ -27,6 +27,9 @@ pub mod attributes {
     /// The nodes that this node depends on.
     pub const DEPS: &'static str = "buck.deps";
 
+    /// Whether a bindable alias uses its declaration or a workspace override.
+    pub const BINDING: &'static str = "buck.binding";
+
     /// The oncall for this node.
     pub const ONCALL: &'static str = "buck.oncall";
 

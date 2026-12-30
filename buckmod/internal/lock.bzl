@@ -1,7 +1,7 @@
 """The lock is a native .buckconfig.d fragment read by the next Buck2 command."""
 
+load(":graph.bzl", "locked_graph")
 load(":identity.bzl", "cell")
-load(":inspect.bzl", "locked_graph")
 
 _MOUNT = ".buckmod/"
 

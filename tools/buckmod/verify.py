@@ -1,13 +1,13 @@
 """Check archive cells, per-cell names and direct CLI access with a real Buck2 daemon."""
 
-from functools import partial
-from hashlib import sha256
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import os
-from pathlib import Path
 import subprocess
 import sys
 import tarfile
+from functools import partial
+from hashlib import sha256
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 
@@ -56,7 +56,12 @@ alias(name="fixed", actual="hook//:lib")
 
     def buck(*args: str, error: str = "") -> str:
         result = subprocess.run(
-            [buck2, *args], cwd=root, text=True, capture_output=True, timeout=120,
+            [buck2, *args],
+            check=False,
+            cwd=root,
+            text=True,
+            capture_output=True,
+            timeout=120,
             env={**os.environ, "NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"},
         )
         if bool(result.returncode) != bool(error) or error not in result.stderr:
@@ -152,6 +157,22 @@ export_file(name="private", src="file.txt")
     assert built() == "adapter"
     assert built(*bound) == "vendor"
     assert edge(key, *bound) == {"vendor//:lib"}
+    all_bindings = buck("uquery", 'attrregexfilter(buck.binding, ".+", pkg//api:)', *bound)
+    assert set(all_bindings.splitlines()) == {key, "pkg//api:other"}
+    assert (
+        buck(
+            "uquery", "attrfilter(buck.binding, overridden, pkg//api:)", *bound
+        ).strip()
+        == key
+    )
+    assert (
+        buck("uquery", "attrfilter(buck.binding, default, pkg//api:)", *bound).strip()
+        == "pkg//api:other"
+    )
+    configured = buck(
+        "cquery", "attrfilter(buck.binding, overridden, deps(//:app))", *bound
+    )
+    assert configured.split()[0] == key
     assert "vendor//:lib" in buck("cquery", "deps(//:app)", *bound)
     assert edge("pkg//api:other", *bound) == {"adapter//:lib"}
     assert edge("pkg//api:fixed", "--bind=pkg//api:fixed=//:lib") == {"adapter//:lib"}

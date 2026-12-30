@@ -21,6 +21,5 @@ def edges(deps):
     return {selection(k, v)[0]: True for k, v in deps.items()}
 
 def cell(name):
-    # GitHub owner names cannot contain underscores. Reserve this cell prefix
-    # so a source dependency cannot shadow a qualified package.
-    return "_bmr_" + name.replace("/", "__") if "/" in name else name
+    """Map owner/package to owner.package and preserve unqualified names."""
+    return name.replace("/", ".")

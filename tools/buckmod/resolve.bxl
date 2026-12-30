@@ -104,7 +104,7 @@ def _sources():
     _assert_eq(config["cells"]["safe"], "src/safe")
     _assert_eq(config["cell_mappings"]["root"], "buckmod,cxx_rules=compiler,fast,prelude,safe,toolchains")
     _reject(m, {}, "Missing source record")
-    _reject(module("app", overrides = {"_bmr_meta": pins["fast"]}), {}, "reserved")
+    _reject(module("app", overrides = {"prelude": pins["fast"]}), {}, "reserved")
     _reject(module("app", deps = {"safe": pins["safe"]}, overrides = {"safe": checkout("lib")}), {}, "Conflicting source")
     _reject(module("app", overrides = pins | {"nested": checkout("src/safe/lib")}), {}, "share a cell")
     for pin, message in [
@@ -211,7 +211,14 @@ def _namespaces():
     _assert_eq(graph.root["b"], "beta/fmt")
     _assert_eq(graph.nodes["alpha/log"].aliases["fmt"], "alpha/fmt")
     config = sections(root, graph)
-    _assert_eq(config["buckmod_packages"]["_bmr_beta__fmt"], "beta/fmt")
+    _assert_eq(config["buckmod_packages"]["beta.fmt"], "beta/fmt")
+    dotted = module("app", deps = {"io": "alpha/boost.io@1", "local.io": "2"})
+    extra = {"alpha/boost.io@1": _entry(), "local.io@2": _entry()}
+    cells = sections(dotted, resolve(dotted, extra))["cells"]
+    _assert_eq(cells, {"alpha.boost.io": ".buckmod/alpha.boost.io", "local.io": ".buckmod/local.io"})
+    clash = module("app", deps = {"alpha.fmt": "1", "log": "alpha/log@1"})
+    _reject(clash, index | {"alpha.fmt@1": _entry()}, "Cell name conflict")
+    _reject(root, index | {"alpha/log@1": _entry(deps = {"alpha.log": "alpha/fmt@1"})}, "Invalid dependency alias")
     mixed = module("app", deps = {"fmt": local("src", package = "alpha/fmt"), "log": "alpha/log@1"})
     pins = {"alpha/fmt": {"name": "alpha/fmt", "public": {"version": "1"}}}
     selected = resolve(mixed, index, pins)
@@ -220,8 +227,8 @@ def _namespaces():
     _assert_eq(selected.releases.keys(), ["alpha/log@1"])
     pins["alpha/fmt"]["public"]["version"] = "2"
     _assert_eq("requires alpha/fmt@1" in resolve(mixed, index, pins), True)
-    _assert_eq(config["cell_mappings"]["_bmr_gamma__tool"], "format=_bmr_alpha__fmt,tool=_bmr_gamma__tool")
-    _assert_eq(config["cells"]["_bmr_gamma__tool"], ".buckmod/_bmr_gamma__tool")
+    _assert_eq(config["cell_mappings"]["gamma.tool"], "format=alpha.fmt,tool=gamma.tool")
+    _assert_eq(config["cells"]["gamma.tool"], ".buckmod/gamma.tool")
     _reject(module("app", deps = {"alias": "alpha/fmt@2", "log": "alpha/log@1"}), index | {"alpha/fmt@2": _entry()}, "Version conflict")
     _reject(module("app", deps = {"alias": "alpha/fmt@1"}), index | {"alpha/fmt@1": _entry(deps = {"f": "alpha/fmt@1"})}, "Dependency cycle")
     _reject(root, index | {"alpha/log@1": _entry(deps = {"fmt": "1"})}, "owner/package")

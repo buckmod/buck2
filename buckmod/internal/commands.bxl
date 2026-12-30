@@ -27,6 +27,9 @@ def run(ctx, command, manifest, self_alias, active, cells, records, imported):
         fail(graph)
     header = metadata(manifest, records, releases, graph.releases)
     config = sections(manifest, graph, self_alias, header)
+    for name in config["cells"]:
+        if name in cells and name not in active["cells"]:
+            fail("Cell name conflict: workspace already defines " + name)
     if command == "check":
         _check(ctx, config, active, cells, existing)
     else:

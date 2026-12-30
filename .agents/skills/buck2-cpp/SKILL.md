@@ -63,6 +63,15 @@ when reproducing a build. Inspect `./buck2 log what-ran` immediately afterward.
 
 ## Find the right targets
 
+Check `./buck2 mod --help` for `inspect` in the project's pinned client.
+Use `./buck2 mod inspect NAME --targets` for a dependency's public labels
+and `--bindings` for the canonical keys accepted by `[label_bindings]`.
+For `acme/codec`, use `acme.codec//:compression` as the binding key and
+the direct dependency alias such as `codec//:codec` in BUCK files.
+A private binding can be selected in a transitive cell. Declare a direct
+dependency before using its targets in the root's BUCK files. Inspect
+`buck.binding` with `uquery` or `cquery` to check which aliases were overridden.
+
 ```sh
 ./buck2 --version
 ./buck2 root --kind project

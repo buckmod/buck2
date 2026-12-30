@@ -72,6 +72,7 @@ impl UnsealedTargetNodeExt for UnsealedTargetNode {
             package,
             label,
             attributes,
+            overridden_actual: None,
             call_stack: None,
             package_cfg_modifiers,
             test_config_unification_rollout: internals
@@ -102,7 +103,7 @@ impl UnsealedTargetNodeExt for UnsealedTargetNode {
             );
         }
 
-        let (target_name, attributes) = rule.attributes.parse_params(
+        let (target_name, attributes, overridden_actual) = rule.attributes.parse_params(
             param_parser,
             arg_count,
             internals,
@@ -119,6 +120,7 @@ impl UnsealedTargetNodeExt for UnsealedTargetNode {
             package,
             label,
             attributes,
+            overridden_actual,
             call_stack: call_stack
                 .map(StarlarkCallStackWrapper)
                 .map(StarlarkCallStack::new),

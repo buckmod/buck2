@@ -438,13 +438,13 @@ names for labels and Starlark imports. Each key is a canonical cell name from
 
 [cell_mappings]
     root = client,prelude,toolchains
-    client = codec=codec_v2
-    codec_v2 =
+    client = codec=acme.codec
+    acme.codec =
     prelude = toolchains,config=prelude
 ```
 
 In this example `client` can use `codec//:lib` and
-`load("@codec//:defs.bzl", "rule_name")`. It cannot name `codec_v2` directly.
+`load("@codec//:defs.bzl", "rule_name")`. It cannot name `acme.codec` directly.
 The root can use `client` and cannot directly use its codec. Every cell can
 refer to itself as `//` or by its canonical name. Each alias points directly
 to a canonical cell. Duplicate aliases and attempts to rename the current
@@ -468,10 +468,11 @@ file and imports keep their own mappings. Target visibility still applies.
 A library can let the workspace choose one of its dependencies. For example,
 a codec might build zlib from source by default, while an application supplies
 a target that links the system zlib. Declare a `bindable_alias` in the
-library's `BUCK` file and depend on it like any other target.
+library's `BUCK` file and depend on it like any other target. Buckmod maps
+`acme/codec` to the canonical cell `acme.codec`.
 
 ```python
-# codec_v2//:compression
+# acme.codec//:compression
 bindable_alias(
     name = "compression",
     actual = "zlib//:zlib",
@@ -486,12 +487,12 @@ cxx_library(
 ```
 
 The library resolves `actual` using its own cell mapping. In this example
-`codec_v2` needs a mapping for `zlib`. To choose an implementation for the
+`acme.codec` needs a mapping for `zlib`. To choose an implementation for the
 workspace, put the following entry in the root `.buckconfig`.
 
 ```ini
 [label_bindings]
-    codec_v2//:compression = //system:zlib
+    acme.codec//:compression = //system:zlib
 ```
 
 The key is the **canonical** target label, including the cell name from
@@ -502,7 +503,7 @@ is loaded. Entries for ordinary rules and unmatched keys have no effect.
 
 The value is an absolute target or subtarget label resolved with the root
 cell's **build** mapping. Here `//system:zlib` belongs to the root cell.
-The selected target must be visible to `codec_v2//:compression` and satisfy
+The selected target must be visible to `acme.codec//:compression` and satisfy
 its `within_view`. The binding adds only this dependency edge. The library
 keeps its original mappings for all labels and `load()` calls. Bindings in
 a dependency's own `.buckconfig` have no effect.
@@ -511,9 +512,9 @@ Use `--bind` to override a binding for one invocation. The last value for a
 key wins. An empty value restores the library's choice.
 
 ```sh
-buck2 build //:app --bind codec_v2//:compression=vendor//:zlib
-buck2 build //:app --bind codec_v2//:compression=
-buck2 uquery 'deps(codec_v2//:compression, 1)'
+buck2 build //:app --bind acme.codec//:compression=vendor//:zlib
+buck2 build //:app --bind acme.codec//:compression=
+buck2 uquery 'deps(acme.codec//:compression, 1)'
 ```
 
 Buck2 selects the edge while loading the alias, so both `uquery` and
@@ -521,6 +522,22 @@ Buck2 selects the edge while loading the alias, so both `uquery` and
 providers in the caller's target configuration. To vary the implementation
 by platform, bind to a target such as `alias(actual = select(...))` in the
 root project. The binding itself applies to all configurations.
+
+Use `buck2 mod inspect NAME --bindings` to find the canonical binding
+keys in a locked package. For queries across packages, `buck.binding`
+appears on bindable targets as `default` or `overridden`. An explicit binding
+to the same label still counts as an override.
+
+```sh
+buck2 uquery 'attrregexfilter(buck.binding, ".+", acme.codec//...)' --output-attribute 'buck.binding|actual'
+buck2 cquery 'attrfilter(buck.binding, overridden, deps(//:app))'
+```
+
+BXL scripts can test `node.is_bindable_alias` on an unconfigured target.
+`node.get_attr("actual")` gives the selected edge. `node.overridden_actual`
+gives the original declaration when a binding applies and `None` otherwise.
+A declared `select()` retains its branches. Only the selected edge
+participates in dependency traversal.
 
 A binding leaves the module graph and lockfile unchanged. With Buckmod,
 keep the library's default dependency in its manifest and declare any

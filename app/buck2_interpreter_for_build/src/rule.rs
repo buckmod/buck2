@@ -804,6 +804,7 @@ impl<'v> Freeze<'v> for StarlarkRuleCallable<'v> {
                 rule_type: RuleType::Starlark(rule_type.dupe()),
                 cfg: self.cfg,
                 rule_kind: self.rule_kind,
+                is_bindable_alias: self.is_bindable_alias,
                 uses_plugins: self.uses_plugins,
                 execution_groups: self.execution_groups,
                 default_execution_group: self.default_execution_group,
@@ -817,7 +818,6 @@ impl<'v> Freeze<'v> for StarlarkRuleCallable<'v> {
             ignore_attrs_for_profiling: self.ignore_attrs_for_profiling,
             artifact_promise_mappings,
             ungrouped_arg_attrs: self.ungrouped_arg_attrs,
-            is_bindable_alias: self.is_bindable_alias,
         })
     }
 }
@@ -845,7 +845,6 @@ pub struct FrozenStarlarkRuleCallable<'v> {
     #[starlark_pagable(pagable)]
     ty: Ty,
     ignore_attrs_for_profiling: bool,
-    is_bindable_alias: bool,
     artifact_promise_mappings: Option<FrozenArtifactPromiseMappings<'v>>,
     /// See `StarlarkRuleCallable::ungrouped_arg_attrs`.
     #[starlark_pagable(pagable)]
@@ -929,7 +928,7 @@ impl<'v> StarlarkType<'v> for StarlarkRuleCallableView<'v> {
                 internals.package(),
                 internals,
                 &coercion_ctx,
-                this.is_bindable_alias.then_some(context),
+                this.rule.is_bindable_alias.then_some(context),
                 param_parser,
                 arg_count,
                 this.ignore_attrs_for_profiling,

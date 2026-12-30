@@ -1,6 +1,6 @@
 """Validate module records and root declarations before rendering any Buck configuration."""
 
-load(":identity.bzl", "qualified", "selection")
+load(":identity.bzl", "cell", "qualified", "selection")
 
 _ALNUM = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 _RESERVED = ["root", "buckmod", "prelude", "toolchains", "none", "config", "ovr_config", "fbcode", "fbcode_macros", "fbsource", "buck"]
@@ -15,7 +15,7 @@ def _token(s, extra = ""):
     return type(s) == "string" and s and s[0] in _ALNUM + "_" and _allowed(s, _ALNUM + "._-" + extra)
 
 def _alias(name):
-    return _token(name) and name not in _RESERVED and not name.startswith("_bmr_")
+    return _token(name) and name not in _RESERVED
 
 def _package(name):
     return qualified(name) or _alias(name)
@@ -158,7 +158,7 @@ def bind_imports(owner, deps, platform):
         if _alias(own):
             aliases[own] = owner
     for local in sorted(deps):
-        if not _alias(local) or local == owner:
+        if not _alias(local) or local == cell(owner):
             return "Invalid dependency alias: " + repr(local)
         if local in aliases:
             return "Duplicate dependency alias: " + local

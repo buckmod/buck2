@@ -53,6 +53,47 @@ atomic replacement. If malformed configuration blocks startup, `buck2 mod
 recover` saves the lock as `modules.lock.bak` before starting any daemon.
 Restore a known good version or resolve again with the required records.
 
+### Inspect a dependency's build interface
+
+Use `buck2 mod inspect NAME` when you need a label to depend on or a
+dependency you can replace. Pass the alias in the root's `deps` or
+`dev_deps`, or the package identity from `mod graph`.
+
+```sh
+./buck2 mod inspect regex
+./buck2 mod inspect buckmod/re2 --targets
+./buck2 mod inspect acme/codec --bindings
+./buck2 mod inspect acme/codec --json
+```
+
+For `deps = {"regex": "buckmod/re2@2026.12.8.1"}`, the first two commands
+show `regex//:re2`. The full report includes rule names. `--targets` prints
+one label per line for ordinary rules with unrestricted public visibility,
+including inherited package restrictions. When several aliases refer to the
+same package, passing an alias selects it. Passing the identity selects the
+first alias in lexical order. Transitive dependencies have only canonical
+labels for CLI queries. Declare a direct dependency to use one in a root BUCK
+file. Use `./buck2 targets regex//...` to see every rule in the cell.
+
+Buckmod maps the package identity `owner/package` to the canonical cell
+`owner.package`. Dots in package names stay intact. For example,
+`buckmod/boost.asio` becomes `buckmod.boost.asio`. Unqualified names
+keep their spelling. Resolution fails if two packages or a package and
+a workspace cell claim the same cell name.
+
+Binding keys always use canonical labels such as `acme.codec//:compression`.
+A private
+[`bindable_alias`](docs/concepts/buckconfig.md#label_bindings) in a transitive
+dependency can still accept a root binding. `--bindings` shows the declared
+dependency and any workspace override, including one supplied by `--bind`.
+The report describes the unconfigured edge. Use `cquery` to evaluate
+`select()` for a specific build.
+
+`mod graph`, `mod explain` and `mod inspect` accept `--json`. The first two
+read only the locked graph. Inspection also loads the selected cell's BUCK
+files and their Starlark imports, which can fetch external cells. It runs
+no build actions and leaves the lock unchanged.
+
 ## Release records
 
 When a workspace needs an exact release that its locks do not supply,
@@ -158,7 +199,7 @@ Install [DotSlash](https://dotslash-cli.com/docs/installation/) on the host.
 From a consuming project, download the launcher for a specific release.
 
 ```sh
-tag=2026-12-15.1
+tag=2026-12-15.2
 curl -fLsS "https://github.com/buckmod/buck2/releases/download/$tag/buck2" -o buck2
 chmod +x buck2
 ./buck2 --version
