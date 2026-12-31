@@ -22,6 +22,7 @@ load(
     "LinkArgs",
     "LinkOrdering",  # @unused Used as a type
     "link_info_to_args",
+    "requires_archive_rescan",
     "unpack_link_args",
     "unpack_link_args_excluding_object_files_and_lazy_archives",
     "unpack_link_args_object_files_and_lazy_archives_only",
@@ -143,7 +144,14 @@ def make_link_args(
         args.add(filter(None, [unpack_link_args_excluding_object_files_and_lazy_archives(link) for link in links]))
         args.add(filter(None, [unpack_link_args_object_files_and_lazy_archives_only(link) for link in links]))
     else:
+        # Group the final inputs once. A runtime can precede its users even
+        # when each direct dependency lists its own archives in link order.
+        rescan = linker_type == LinkerType("gnu") and any([requires_archive_rescan(link) for link in links])
+        if rescan:
+            args.add("-Wl,--start-group")
         args.add(filter(None, [unpack_link_args(link, link_ordering = link_ordering, link_metadata_flag = linker_info.link_metadata_flag) for link in links]))
+        if rescan:
+            args.add("-Wl,--end-group")
 
     return LinkArgsOutput(
         link_args = args,

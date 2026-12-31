@@ -214,6 +214,8 @@ LinkInfo = record(
     # Metadata attached to this LinkInfo. This metadata is propagated up the graph to
     # root nodes (like binaries).
     metadata = field(list[DepMetadata], []),
+    # Some native runtimes and their consumers can refer back to each other.
+    requires_archive_rescan = field(bool, False),
     has_hip_device_debug = field(bool, False),
     hip_arch_debug_files = field(dict[str, list[Artifact]], {}),
 )
@@ -242,6 +244,7 @@ def set_link_info_link_whole(info: LinkInfo) -> LinkInfo:
         linkables = linkables,
         external_debug_info = info.external_debug_info,
         metadata = info.metadata,
+        requires_archive_rescan = info.requires_archive_rescan,
         has_hip_device_debug = info.has_hip_device_debug,
         hip_arch_debug_files = info.hip_arch_debug_files,
     )
@@ -275,6 +278,7 @@ def wrap_link_info(inner: LinkInfo, pre_flags: list[typing.Any] = [], post_flags
         linkables = inner.linkables,
         external_debug_info = inner.external_debug_info,
         metadata = inner.metadata,
+        requires_archive_rescan = inner.requires_archive_rescan,
         has_hip_device_debug = inner.has_hip_device_debug,
         hip_arch_debug_files = inner.hip_arch_debug_files,
     )
@@ -486,6 +490,9 @@ def _link_info_metadata_args(infos: LinkInfos):
 
 # TransitiveSet of LinkInfos.
 LinkInfosTSet = transitive_set(
+    reductions = {
+        "rescan": lambda children, value: (value != None and value.default.requires_archive_rescan) or any(children),
+    },
     args_projections = {
         "default": _link_info_default_args,
         "exclude_object_files_and_lazy_archives": _link_info_excluding_object_files_and_lazy_archives_args,
@@ -804,6 +811,11 @@ def link_args_metadata_with_flag(args: LinkArgs, link_metadata_flag: str | None 
     if link_metadata_flag:
         cmd.add(cmd_args(unpack_link_args_metadata(args), prepend = link_metadata_flag))
     return cmd
+
+def requires_archive_rescan(args: LinkArgs) -> bool:
+    if args.tset != None:
+        return args.tset.infos.reduce("rescan")
+    return any([info.requires_archive_rescan for info in args.infos or []])
 
 def unpack_link_args(args: LinkArgs, link_ordering: [LinkOrdering, None] = None, link_metadata_flag: str | None = None) -> ArgLike:
     cmd = link_args_metadata_with_flag(args, link_metadata_flag)

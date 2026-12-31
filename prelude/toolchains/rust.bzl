@@ -115,6 +115,10 @@ def system_rust_toolchain(name: str, advanced_unstable_linking: bool = False, **
     `target_triple`. Nothing tells buck2 when that `rustc` changes, so
     after updating it, `buck2 clean` to copy its standard library again.
 
+    Use `advanced_unstable_linking = True, nightly_features = False` to
+    link complete rlibs through C++ with a stable compiler. The rlib format
+    and the objects passed to the linker are compiler implementation details.
+
     `panic_runtime` (default `"unwind"`) is only supported with
     `advanced_unstable_linking`.
     """
@@ -122,8 +126,6 @@ def system_rust_toolchain(name: str, advanced_unstable_linking: bool = False, **
         _system_rust_toolchain(name = name, **kwargs)
         return
 
-    if kwargs.pop("nightly_features", True) == False:
-        fail("`advanced_unstable_linking` needs `nightly_features`")
     compiler = ":{}-rustc".format(name)
     sysroot = ":{}-sysroot".format(name)
     _system_compiler(name = compiler[1:])
@@ -131,5 +133,6 @@ def system_rust_toolchain(name: str, advanced_unstable_linking: bool = False, **
         name = sysroot[1:],
         compiler = compiler,
         triple = kwargs.pop("target_triple", DEFAULT_TARGET_TRIPLE),
+        panic_runtime = kwargs.get("panic_runtime", "unwind"),
     )
     prebuilt_sysroot_rust_toolchain(name = name, compiler = compiler, sysroot = sysroot, **kwargs)

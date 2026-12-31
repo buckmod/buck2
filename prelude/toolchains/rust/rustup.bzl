@@ -9,9 +9,9 @@
 """A Rust toolchain from the Rust project's prebuilt distribution.
 
 `rustup_rust_toolchain` downloads the compiler and standard library that
-`rustup` would install, and turns the standard library's rlibs into explicit
-sysroot deps, so the toolchain can use `advanced_unstable_linking` without
-building the standard library from source:
+`rustup` would install. It enables native linking and uses explicit sysroot
+dependencies by default. Set `nightly_features = False` for a stable compiler
+and an implicit sysroot.
 
 ```bzl
 load("@prelude//toolchains:rust.bzl", "rustup_rust_toolchain")
@@ -156,7 +156,8 @@ def rustup_rust_toolchain(
     `host_triple` and `target_triple` default to the triple of the
     execution and target platform's OS and CPU, read from `prelude//os` and
     `prelude//cpu` constraints. `kwargs` are toolchain attributes like
-    `rustc_flags` or `default_edition`.
+    `rustc_flags` or `default_edition`. Set `nightly_features = False` to use
+    the distribution's standard library with stable rustc flags.
     """
     dist_server = dist_server.removesuffix("/")
     download = {
@@ -167,5 +168,11 @@ def rustup_rust_toolchain(
     compiler = ":{}-rustc".format(name)
     sysroot = ":{}-sysroot".format(name)
     _rustup_compiler(name = compiler[1:], triple = host_triple or DEFAULT_TARGET_TRIPLE, **download)
-    _rustup_sysroot(name = sysroot[1:], compiler = compiler, triple = target_triple or DEFAULT_TARGET_TRIPLE, **download)
+    _rustup_sysroot(
+        name = sysroot[1:],
+        compiler = compiler,
+        triple = target_triple or DEFAULT_TARGET_TRIPLE,
+        panic_runtime = kwargs.get("panic_runtime", "unwind"),
+        **download
+    )
     prebuilt_sysroot_rust_toolchain(name = name, compiler = compiler, sysroot = sysroot, **kwargs)

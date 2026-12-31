@@ -1,0 +1,59 @@
+rust_library(
+    name = "counter",
+    srcs = ["counter.rs"],
+    crate_root = "counter.rs",
+)
+
+rust_library(
+    name = "left",
+    srcs = ["left.rs"],
+    crate_root = "left.rs",
+    deps = [":counter"],
+)
+
+rust_library(
+    name = "right",
+    srcs = ["right.rs"],
+    crate_root = "right.rs",
+    deps = [":counter"],
+)
+
+cxx_library(
+    name = "callback",
+    srcs = ["callback.cc"],
+    deps = [":right"],
+)
+
+cxx_binary(
+    name = "cpp",
+    srcs = ["main.cc"],
+    link_style = "static_pic",
+    deps = [":left", ":callback"],
+)
+
+rust_binary(
+    name = "rust",
+    crate_root = "main.rs",
+    srcs = ["main.rs"],
+    link_style = "static_pic",
+    deps = [":left", ":right", ":callback"],
+)
+
+rust_test(
+    name = "unit",
+    srcs = ["counter.rs"],
+    crate_root = "counter.rs",
+)
+
+cxx_binary(
+    name = "shared",
+    srcs = ["shared.cc"],
+    link_style = "shared",
+    deps = [":right", ":counter"],
+)
+
+rust_library(
+    name = "allocator",
+    srcs = ["allocator.rs"],
+    crate_root = "allocator.rs",
+)

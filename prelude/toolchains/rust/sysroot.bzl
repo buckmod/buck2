@@ -8,7 +8,6 @@
 
 load("@prelude//:prelude.bzl", prelude = "native")
 load("@prelude//cxx:cxx_context.bzl", "get_cxx_toolchain_info")
-load("@prelude//cxx:cxx_toolchain_types.bzl", "LinkerType")
 load("@prelude//decls:toolchains_common.bzl", "toolchains_common")
 load(
     "@prelude//linking:link_info.bzl",
@@ -90,6 +89,8 @@ PrebuiltRustCompilerInfo = provider(
 
 PrebuiltSysrootInfo = provider(
     fields = {
+        "dist": Artifact,
+        "native_archive": Artifact,
         # (rlib, rmeta) for each of `_TOP_LEVEL_CRATES`.
         "crates": dict[str, (Artifact, Artifact)],
         # The directory with the standard library's rlibs.
@@ -106,6 +107,7 @@ PrebuiltSysrootInfo = provider(
 prebuilt_sysroot_attrs = {
     "compiler": attrs.exec_dep(providers = [PrebuiltRustCompilerInfo]),
     "triple": attrs.string(),
+    "panic_runtime": attrs.enum(PanicRuntime.values(), default = "unwind"),
     "_cxx_toolchain": toolchains_common.cxx(),
     "_prebuilt_sysroot_tool": attrs.default_only(attrs.exec_dep(providers = [RunInfo], default = "prelude//rust/tools:prebuilt_sysroot")),
 }
@@ -141,21 +143,23 @@ def prebuilt_sysroot_providers(ctx: AnalysisContext, dist: Artifact) -> list[Pro
     )
     crates = {crate: (crates_dir.project("lib{}.rlib".format(crate)), crates_dir.project("lib{}.rmeta".format(crate))) for crate in _TOP_LEVEL_CRATES}
 
-    # Compiling an empty staticlib makes rustc report the native libraries
-    # the standard library needs.
+    # A staticlib probe produces both the platform link flags and a runtime
+    # archive containing std, the panic runtime and the default allocator.
     native_libs_src = ctx.actions.write("native_libs.rs", "#![no_std]\nextern crate std;\n")
     native_libs = ctx.actions.declare_output("native-static-libs.txt")
+    native_archive = ctx.actions.declare_output("staticlib/libnative_libs.a")
     ctx.actions.run(
         cmd_args(
             compiler.rustc,
             "--crate-type=staticlib",
             "--crate-name=native_libs",
+            ["-Cpanic=abort"] if ctx.attrs.panic_runtime == "abort" else [],
             "--edition=2021",
             "--target=" + triple,
             cmd_args(dist, format = "--sysroot={}"),
             cmd_args(native_libs.as_output(), format = "--print=native-static-libs={}"),
             "-o",
-            ctx.actions.declare_output("staticlib/libnative_libs.a").as_output(),
+            native_archive.as_output(),
             native_libs_src,
         ),
         category = "rust_sysroot_native_libs",
@@ -165,6 +169,8 @@ def prebuilt_sysroot_providers(ctx: AnalysisContext, dist: Artifact) -> list[Pro
     return [
         DefaultInfo(default_output = dist),
         PrebuiltSysrootInfo(
+            dist = dist,
+            native_archive = native_archive,
             crates = crates,
             libdir = libdir,
             native_libs = native_libs,
@@ -179,10 +185,12 @@ def _link_providers(
     deps: list[Dependency],
     archive: Artifact | None = None,
     post_flags: list[typing.Any] = [],
+    requires_archive_rescan: bool = False,
 ) -> (MergedLinkInfo, LinkableGraph, SharedLibraryInfo):
     cxx_toolchain = get_cxx_toolchain_info(ctx)
     link_info = LinkInfo(
         name = name,
+        requires_archive_rescan = requires_archive_rescan,
         linkables = [
             ArchiveLinkable(
                 archive = Archive(artifact = archive),
@@ -264,32 +272,39 @@ def _sysroot_crate_impl(ctx: AnalysisContext) -> list[Provider]:
 
 def _sysroot_private_impl(ctx: AnalysisContext) -> list[Provider]:
     sysroot = ctx.attrs.sysroot[PrebuiltSysrootInfo]
-    group = get_cxx_toolchain_info(ctx).linker_info.type == LinkerType("gnu")
-    post_flags = (
-        (["-Wl,--start-group"] if group else [])
-        + [cmd_args(sysroot.private, format = "@{}", hidden = sysroot.libdir)]
-        + (["-Wl,--end-group"] if group else [])
-        + [cmd_args(sysroot.native_libs, format = "@{}")]
+    # Explicit sysroot deps have individual nodes for the public crates.
+    # Stable builds link the probe archive for std and allocator glue. Tools
+    # and test harnesses can also need proc_macro and test.
+    archive = sysroot.native_archive if ctx.attrs.bundle_std else None
+    extra = [sysroot.crates[name][0] for name in ["proc_macro", "test"]] if archive else []
+    merged, graph, shared = _link_providers(
+        ctx,
+        "rust_runtime" if archive else "private",
+        ctx.attrs.deps,
+        archive = archive,
+        post_flags = extra + [
+            cmd_args(sysroot.private, format = "@{}", hidden = sysroot.libdir),
+            cmd_args(sysroot.native_libs, format = "@{}"),
+        ],
+        requires_archive_rescan = True,
     )
-    merged_link_info, linkable_graph, shared_libs = _link_providers(ctx, "private", ctx.attrs.deps, post_flags = post_flags)
-    return [
-        DefaultInfo(default_output = sysroot.private),
-        merged_link_info,
-        linkable_graph,
-        shared_libs,
-    ]
+    return [DefaultInfo(default_output = archive or sysroot.private), merged, graph, shared]
 
 def _prebuilt_sysroot_toolchain_impl(ctx: AnalysisContext) -> list[Provider]:
     compiler = ctx.attrs.compiler[PrebuiltRustCompilerInfo]
     sysroot = ctx.attrs.sysroot[PrebuiltSysrootInfo]
     crates = ctx.attrs.crates
+    stable = not crates
+    if stable and ctx.attrs.panic_runtime not in ("unwind", "abort"):
+        fail("Stable Rust linking supports panic_runtime = 'unwind' or 'abort'")
+    runtime = ctx.attrs.runtime
 
     # rustc finds the crates the sysroot crates depend on, `private` and the
     # sysroot crates themselves, by their hashed file names in a search path.
     # We'd like them to be real graph nodes instead, but analysis needs to know
     # the transitive crate graph ahead of time, and those names are only known
     # once the sysroot is unpacked.
-    dependency_flags = [cmd_args(sysroot.libdir, format = "-Ldependency={}")]
+    dependency_flags = [] if stable else [cmd_args(sysroot.libdir, format = "-Ldependency={}")]
     return [
         DefaultInfo(),
         RustToolchainInfo(
@@ -301,7 +316,8 @@ def _prebuilt_sysroot_toolchain_impl(ctx: AnalysisContext) -> list[Provider]:
             default_edition = ctx.attrs.default_edition,
             deny_lints = ctx.attrs.deny_lints,
             doctests = ctx.attrs.doctests,
-            explicit_sysroot_deps = RustExplicitSysrootDeps(
+            sysroot_path = sysroot.dist if stable else None,
+            explicit_sysroot_deps = None if stable else RustExplicitSysrootDeps(
                 alloc = crates["alloc"],
                 compiler_builtins = crates["compiler_builtins"],
                 core = crates["core"],
@@ -311,9 +327,9 @@ def _prebuilt_sysroot_toolchain_impl(ctx: AnalysisContext) -> list[Provider]:
                 proc_macro = crates["proc_macro"],
                 std = crates["std"],
             ),
-            linker_deps = ([ctx.attrs.allocator_shim] if ctx.attrs.allocator_shim else []) + ctx.attrs.linker_deps,
+            linker_deps = ([runtime] if runtime else []) + ctx.attrs.linker_deps,
             linker_flags = ctx.attrs.linker_flags,
-            nightly_features = True,
+            nightly_features = not stable,
             panic_runtime = PanicRuntime(ctx.attrs.panic_runtime),
             report_unused_deps = ctx.attrs.report_unused_deps,
             rustc_binary_flags = ctx.attrs.rustc_binary_flags,
@@ -345,17 +361,16 @@ _sysroot_crate = rule(
 
 _sysroot_private = rule(
     impl = _sysroot_private_impl,
-    attrs = _link_node_attrs,
+    attrs = _link_node_attrs | {"bundle_std": attrs.bool(default = False)},
 )
 
 _prebuilt_sysroot_toolchain = rule(
     impl = _prebuilt_sysroot_toolchain_impl,
     attrs = {
-        "allocator_shim": attrs.option(attrs.dep(), default = None),
         "allow_lints": attrs.list(attrs.string(), default = []),
         "clippy_toml": attrs.option(attrs.dep(providers = [DefaultInfo]), default = None),
         "compiler": attrs.exec_dep(providers = [PrebuiltRustCompilerInfo]),
-        "crates": attrs.dict(attrs.enum(_TOP_LEVEL_CRATES), attrs.dep(providers = [RustLinkInfo])),
+        "crates": attrs.dict(attrs.enum(_TOP_LEVEL_CRATES), attrs.dep(providers = [RustLinkInfo]), default = {}),
         "default_edition": attrs.option(attrs.string(), default = None),
         "deny_lints": attrs.list(attrs.string(), default = []),
         "doctests": attrs.bool(default = False),
@@ -363,6 +378,7 @@ _prebuilt_sysroot_toolchain = rule(
         "linker_flags": attrs.list(attrs.arg(), default = []),
         "panic_runtime": attrs.enum(PanicRuntime.values(), default = "unwind"),
         "report_unused_deps": attrs.bool(default = False),
+        "runtime": attrs.option(attrs.dep(providers = [MergedLinkInfo, LinkableGraph]), default = None),
         "rustc_binary_flags": attrs.list(attrs.arg(), default = []),
         "rustc_flags": attrs.list(attrs.arg(), default = []),
         "rustc_test_flags": attrs.list(attrs.arg(), default = []),
@@ -379,17 +395,33 @@ def prebuilt_sysroot_rust_toolchain(
     sysroot: str,
     panic_runtime: typing.Any = "unwind",
     visibility: list[str] | None = None,
+    nightly_features: bool = True,
     **kwargs,
 ):
     """Rust toolchain whose standard library is a prebuilt sysroot.
 
     The standard library that the Rust project distributes is a directory of rlibs.
-    The rules here turn it into explicit sysroot deps, so a toolchain can use
-    `advanced_unstable_linking` without building the standard library from source.
+    Nightly exposes those crates as explicit dependencies. With stable rustc
+    flags, rustc finds them via --sysroot and the native linker gets one
+    runtime dependency built from the same distribution.
 
     See `rustup_rust_toolchain` for an all-in-one solution that downloads the toolchain
     from static.rust-lang.org similar to rustup.
     """
+
+    if not nightly_features:
+        runtime = name + "-runtime"
+        _sysroot_private(name = runtime, sysroot = sysroot, bundle_std = True)
+        _prebuilt_sysroot_toolchain(
+            name = name,
+            compiler = compiler,
+            panic_runtime = panic_runtime,
+            runtime = ":" + runtime,
+            sysroot = sysroot,
+            visibility = visibility,
+            **kwargs
+        )
+        return
 
     def sysroot_dep(dep):
         return "{}-{}".format(sysroot, dep)
@@ -415,8 +447,8 @@ def prebuilt_sysroot_rust_toolchain(
         )
     crates = {crate: sysroot_dep(crate) for crate in _TOP_LEVEL_CRATES}
 
-    # rustc only builds rlibs with `advanced_unstable_linking`, so nothing
-    # generates the allocator shim that it puts in the binaries it links.
+    # Explicit sysroot crates need the allocator shim that rustc normally
+    # generates for the final binary.
     # Building ours with the toolchain that links it in would be a cycle.
     bootstrap = ":{}-bootstrap".format(name)
     _prebuilt_sysroot_toolchain(
@@ -445,7 +477,7 @@ def prebuilt_sysroot_rust_toolchain(
 
     _prebuilt_sysroot_toolchain(
         name = name,
-        allocator_shim = allocator_shim,
+        runtime = allocator_shim,
         compiler = compiler,
         crates = crates,
         panic_runtime = panic_runtime,

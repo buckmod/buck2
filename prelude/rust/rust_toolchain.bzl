@@ -177,13 +177,8 @@ rust_toolchain_attrs = {
     "deny_on_check_lints": provider_field(list[typing.Any], default = []),
     # Clippy configuration file clippy.toml
     "clippy_toml": provider_field(Artifact | None, default = None),
-    # Setting this enables additional behaviors that improves linking at the
-    # cost of using unstable implementation details of rustc. At the moment,
-    # this is only used for linking rlibs into C++/C builds, instead of using
-    # staticlibs, but that's expected to change. Requires `nightly_features`.
-    #
-    # FIXME(JakobDegen): This should require `explicit_sysroot_deps` in the
-    # future.
+    # Link rlibs and Rust entry objects through the C++ linker. This relies
+    # on rustc's archive and object conventions even with stable flags.
     "advanced_unstable_linking": provider_field(bool, default = False),
     # Codegen flags for the distributed ThinLTO opt actions.
     "dist_thin_lto_codegen_flags": provider_field(list[typing.Any], default = []),
@@ -279,6 +274,10 @@ rust_toolchain_attrs = {
 }
 
 RustToolchainInfo = provider(fields = rust_toolchain_attrs)
+
+def omit_rlib_metadata(toolchain_info: RustToolchainInfo) -> bool:
+    # Only nightly can emit both a native archive and a separate metadata rlib.
+    return toolchain_info.advanced_unstable_linking and toolchain_info.nightly_features
 
 def toolchain_supports_miri(toolchain_info: RustToolchainInfo) -> bool:
     return toolchain_info.miri_driver != None

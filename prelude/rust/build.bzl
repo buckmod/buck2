@@ -156,7 +156,7 @@ load(
     "RustcUnlinkedOutput",
 )
 load(":resources.bzl", "rust_attr_resources")
-load(":rust_toolchain.bzl", "PanicRuntime", "RustToolchainInfo")
+load(":rust_toolchain.bzl", "PanicRuntime", "RustToolchainInfo", "omit_rlib_metadata")
 
 def generate_rustdoc(
     ctx: AnalysisContext,
@@ -1833,7 +1833,7 @@ def _explain(
     emit: Emit,
     infallible_diagnostics: bool,
     profile_mode: ProfileMode | None,
-    advanced_unstable_linking: bool,
+    omit_metadata: bool,
 ) -> str:
     base = None
     if emit == Emit("metadata-full"):
@@ -1849,7 +1849,7 @@ def _explain(
 
     if emit == Emit("rlib"):
         if crate_type == CrateType("rlib"):
-            base = "rlib-no-meta" if advanced_unstable_linking else "rlib"
+            base = "rlib-no-meta" if omit_metadata else "rlib"
         else:
             base = "rlib-from-link"
         base += {
@@ -2077,7 +2077,7 @@ def _rustc_emit(
 
         # Pipelined builds still need metadata in `metadata-full`'s hollow rlib;
         # native-linkable artifacts can omit it.
-        if compile_ctx.toolchain_info.advanced_unstable_linking and (
+        if omit_rlib_metadata(compile_ctx.toolchain_info) and (
             (emit == Emit("rlib") and crate_type == CrateType("rlib")) or (emit == Emit("link") and crate_type == CrateType("dylib"))
         ):
             emit_args.add("-Zembed-metadata=no")
@@ -2245,6 +2245,14 @@ def _rustc_invoke(
         if common_args.emit == Emit("expand"):
             compile_cmd.add("--keep-outputs-on-error")
 
+    if (
+        toolchain_info.advanced_unstable_linking
+        and not toolchain_info.nightly_features
+        and common_args.emit == Emit("rlib")
+        and common_args.crate_type == CrateType("rlib")
+    ):
+        compile_cmd.add("--check-allocator", required_outputs[0].as_output())
+
     if arch_programs == None:
         if strip_dwo_members != None:
             compile_cmd.add(strip_dwo_members)
@@ -2326,7 +2334,7 @@ def _rustc_invoke(
             emit = common_args.emit,
             infallible_diagnostics = infallible_diagnostics,
             profile_mode = profile_mode,
-            advanced_unstable_linking = toolchain_info.advanced_unstable_linking,
+            omit_metadata = omit_rlib_metadata(toolchain_info),
         )
 
     if incremental_enabled:
@@ -2577,9 +2585,10 @@ def inherited_external_debug_info(ctx: AnalysisContext, compile_ctx: CompileCont
 def global_allocator_scan(ctx: AnalysisContext, compile_ctx: CompileContext, metadata: Artifact) -> Artifact | None:
     """
     A file that is empty unless the crate whose `metadata` it reads declares a
-    `#[global_allocator]`. None without shared libraries, which no link checks.
+    `#[global_allocator]`. Only Nightly scans metadata with `rustc -Zls`.
+    Stable native linking checks the allocator symbols in each rlib instead.
     """
-    if not compile_ctx.cxx_toolchain_info.linker_info.supports_shared_libraries:
+    if not compile_ctx.toolchain_info.nightly_features or not compile_ctx.cxx_toolchain_info.linker_info.supports_shared_libraries:
         return None
     out = ctx.actions.declare_output("global_allocator_scan", has_content_based_path = True)
     ctx.actions.run(
