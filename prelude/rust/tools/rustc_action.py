@@ -44,6 +44,8 @@ INHERITED_ENV = [
     "PWD",
     "HOME",
     "RUSTUP_HOME",
+    # Match the rustup proxy used by the system sysroot discovery action.
+    "RUSTUP_TOOLCHAIN",
     "TMPDIR",
     # Required on Windows
     "LOCALAPPDATA",
@@ -147,6 +149,7 @@ class Args(NamedTuple):
     required_output: Optional[list[tuple[str, str]]]
     keep_outputs_on_error: bool
     echo: Optional[IO[bytes]]
+    check_allocator: Optional[str]
     strip_dwo_members: Optional[str]
     archiver: Optional[list[str]]
     archiver_deterministic: bool
@@ -228,6 +231,11 @@ def arg_parse(argv: Optional[list[str]] = None) -> Args:
         help="Write the input command line to this file, without running it",
     )
     parser.add_argument(
+        "--check-allocator",
+        metavar="RLIB",
+        help="Reject allocator definitions in rlibs for stable native linking",
+    )
+    parser.add_argument(
         "--strip-dwo-members",
         metavar="ARCHIVE",
         help="Archive (rlib or staticlib) written by the compiler from which "
@@ -295,6 +303,21 @@ def inherited_env() -> dict[str, str]:
         elif pattern in os.environ:
             env[pattern] = os.environ[pattern]
     return env
+
+
+def defines_allocator(rlib: str) -> bool:
+    """Check defined symbols, including those in LLVM bitcode, before linking."""
+    # rustc writes the GNU or Darwin symbol table as the first ar member.
+    # Its NUL-terminated names exclude undefined references to the allocator.
+    with open(rlib, "rb") as archive:
+        if archive.read(8) != b"!<arch>\n":
+            raise ValueError(f"Expected a Rust archive at {rlib}")
+        header = archive.read(60)
+        if not header.startswith((b"/ ", b"/SYM64/", b"__.SYMDEF", b"#1/")):
+            return False
+        symbols = archive.read(int(header[48:58]))
+    # rustc mangles the allocator entry points under the synthetic __rustc crate.
+    return b"7___rustc12___rust_alloc\0" in symbols or b"\0__rust_alloc\0" in symbols
 
 
 # The archiver's `d` operation names each member to delete and rewrites the
@@ -596,6 +619,13 @@ async def main() -> int:  # noqa: C901
     # If rustc is reporting a silent error, make it loud
     if res == 0 and got_error_diag:
         res = 1
+
+    if res == 0 and args.check_allocator and defines_allocator(args.check_allocator):
+        eprint(
+            f"{args.buck_target}: stable native linking supplies a default allocator. "
+            "Move #[global_allocator] from this library to the Rust executable."
+        )
+        return 1
 
     if res == 0 and args.strip_dwo_members is not None:
         assert args.archiver is not None

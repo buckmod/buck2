@@ -1,0 +1,38 @@
+load("@prelude//tests:test_toolchain.bzl", "noop_test_toolchain")
+load("@prelude//toolchains:cxx.bzl", "system_cxx_toolchain")
+load("@prelude//toolchains:python.bzl", "system_python_bootstrap_toolchain")
+load("@prelude//toolchains:remote_test_execution.bzl", "remote_test_execution_toolchain")
+load("@prelude//toolchains:rust.bzl", "rustup_rust_toolchain", "system_rust_toolchain")
+
+remote_test_execution_toolchain(name = "remote_test_execution", visibility = ["PUBLIC"])
+noop_test_toolchain(name = "test", visibility = ["PUBLIC"])
+system_python_bootstrap_toolchain(name = "python_bootstrap", visibility = ["PUBLIC"])
+
+driver = "c++" if host_info().os.is_macos else "g++"
+system_cxx_toolchain(
+    name = "cxx",
+    compiler_type = "clang" if host_info().os.is_macos else "gcc",
+    compiler = "cc",
+    cxx_compiler = driver,
+    linker = driver,
+    archiver = "ar",
+    visibility = ["PUBLIC"],
+)
+
+mode = read_root_config("test", "rust", "stable")
+toolchain = rustup_rust_toolchain if mode == "rustup" else system_rust_toolchain
+options = dict(
+    channel = "1.100.0",
+    manifest_sha256 = "3051e859570f64a8c5acb9d09e87425db52c7d97287c67e8f6d57d7d34ef9258",
+) if mode == "rustup" else dict(
+    advanced_unstable_linking = mode != "bundled",
+)
+panic = {} if mode == "bundled" else dict(panic_runtime = read_root_config("test", "panic", "unwind"))
+
+toolchain(
+    name = "rust",
+    default_edition = "2021",
+    nightly_features = mode == "nightly",
+    visibility = ["PUBLIC"],
+    **(options | panic)
+)

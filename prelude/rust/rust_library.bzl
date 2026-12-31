@@ -135,7 +135,7 @@ load(
 load(":proc_macro_alias.bzl", "rust_proc_macro_alias", "rust_proc_macro_arch_aggregate")
 load(":profile.bzl", "make_profile_providers")
 load(":resources.bzl", "rust_attr_resources")
-load(":rust_toolchain.bzl", "RustToolchainInfo", "toolchain_supports_miri")
+load(":rust_toolchain.bzl", "RustToolchainInfo", "omit_rlib_metadata", "toolchain_supports_miri")
 load(":sources.bzl", "RustSources")
 load(":targets.bzl", "targets")
 
@@ -219,7 +219,7 @@ def rust_library_impl(ctx: AnalysisContext) -> list[Provider]:
         param_subtargets.setdefault(params, {})
         if LinkageLang("rust") in langs:
             metadata_link = link
-            if toolchain_info.advanced_unstable_linking and params.crate_type == CrateType("rlib"):
+            if omit_rlib_metadata(toolchain_info) and params.crate_type == CrateType("rlib"):
                 # Rustc-produced staticlibs need code and metadata in one rlib.
                 rlib_for_staticlib = rust_compile(
                     ctx = ctx,

@@ -104,7 +104,7 @@ def compile_context(ctx: AnalysisContext, binary: bool = False) -> CompileContex
     toolchain = ctx.attrs._rust_toolchain
     toolchain_info = toolchain[RustToolchainInfo]
     arch_toolchain_info = get_rust_arch_toolchain_info(ctx.attrs.multi_arch_toolchain, ctx.label)
-    _validate_nightly_features(toolchain_info)
+    _validate_toolchain(toolchain_info)
     internal_tools_info = ctx.attrs._rust_internal_tools_toolchain[RustInternalToolsInfo]
     cxx_toolchain_info = get_cxx_toolchain_info(ctx)
 
@@ -127,8 +127,6 @@ def compile_context(ctx: AnalysisContext, binary: bool = False) -> CompileContex
     # sysroot to avoid accidentally linking against the prebuilt sysroot libs
     # provided by the toolchain.
     if toolchain_info.explicit_sysroot_deps:
-        if not toolchain_info.nightly_features:
-            fail("Explicit sysroot deps are passed with unstable `--extern` modifiers and require a toolchain with `nightly_features = True`")
         # Construct an empty sysroot dir with the similar structure as the real one
         # in order to appease rustc. For instance, even with -Zexternal-clangrt, rustc will emit a
         # -L{sysroot}/lib/rustlib/{target}/lib on the link line, which will fail if the sysroot dir is empty.
@@ -173,12 +171,18 @@ def compile_context(ctx: AnalysisContext, binary: bool = False) -> CompileContex
 
 # Reject toolchain configurations that implicitly rely on unstable compiler
 # functionality if the toolchain does not also allow such functionality.
-def _validate_nightly_features(toolchain_info: RustToolchainInfo):
+def _validate_toolchain(toolchain_info: RustToolchainInfo):
+    if toolchain_info.advanced_unstable_linking:
+        if toolchain_info.nightly_features:
+            if toolchain_info.explicit_sysroot_deps == None:
+                fail("Nightly advanced_unstable_linking requires explicit_sysroot_deps")
+        elif toolchain_info.sysroot_path == None or not toolchain_info.linker_deps:
+            fail("Stable advanced_unstable_linking requires a matching sysroot and native Rust runtime")
+
     if toolchain_info.nightly_features:
         return
 
     requires_nightly = [
-        ("advanced_unstable_linking", toolchain_info.advanced_unstable_linking),
         # Sysroot deps are passed via the unstable `--extern noprelude:...`
         ("explicit_sysroot_deps", toolchain_info.explicit_sysroot_deps != None),
         # `--json=unused-externs-silent` is unstable

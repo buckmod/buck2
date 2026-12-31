@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rustc_action.py")
 
@@ -32,7 +33,7 @@ record = {
     "argv": sys.argv[1:],
     "env": {
         key: os.environ.get(key)
-        for key in ("HEAD", "FOO", "FAKE_WANT")
+        for key in ("HEAD", "FOO", "FAKE_WANT", "RUSTUP_TOOLCHAIN", "RUSTC_BOOTSTRAP")
     },
     "compiler_file": None,
 }
@@ -89,6 +90,13 @@ class WrapperTest(unittest.TestCase):
         with open(self.record_path, encoding="utf-8") as handle:
             record = json.load(handle)
         return proc.returncode, record, proc.stderr
+
+    def test_toolchain_selection_is_inherited_but_unstable_features_are_explicit(self):
+        with mock.patch.dict(os.environ, RUSTUP_TOOLCHAIN="stable", RUSTC_BOOTSTRAP="1"):
+            code, record, _ = self.run_wrapper(["--version"])
+        self.assertEqual(code, 0)
+        self.assertEqual(record["env"]["RUSTUP_TOOLCHAIN"], "stable")
+        self.assertIsNone(record["env"]["RUSTC_BOOTSTRAP"])
 
     def test_no_boundary_keeps_response_file_layout(self):
         code, record, _ = self.run_wrapper(

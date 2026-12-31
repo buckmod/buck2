@@ -9,6 +9,7 @@ cargo build --locked --bin buck2
 export BUCK2="$PWD/target/debug/buck2"
 python3 tools/buckmod/verify.py "$BUCK2"
 python3 tools/buckmod/verify_commands.py "$BUCK2"
+RUSTUP_TOOLCHAIN=stable python3 tools/buckmod/verify_rust.py "$BUCK2"
 python3 tools/buckmod/test_stdlib.py
 python3 tools/buckmod/modules.py
 python3 tools/buckmod/modules.py -c smoke.compiler=gcc
@@ -169,6 +170,16 @@ compile. Libraries supply PIC objects shared by static and dynamic outputs.
 This keeps object stripping, compilation databases, diagnostics, debug
 artifacts and coverage in the native pipeline. Raw linker inputs such as
 Swift objects still use `extra_link_input`.
+
+## Rust and C++ linking
+
+Set `advanced_unstable_linking = True` and `nightly_features = False` on
+`system_rust_toolchain` to link a Rust crate graph through the C++ linker
+with stable rustc. Both Rust and C++ programs can use the same libraries.
+For a C++ application, start with `link_style = "static_pic"` on the
+executable and keep allocator ownership explicit at FFI boundaries.
+See [native Rust and C++ linking](tools/buckmod/docs/rust-interop.md) for
+the Stable and Nightly tradeoffs, shared libraries and compiler settings.
 
 ## Maintain the branch
 
