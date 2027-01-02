@@ -70,18 +70,30 @@ def _impl(ctx: AnalysisContext) -> list[Provider]:
     )
     outputs = module_outputs(ctx, spec, children)
     units = _units(ctx, spec, cc, local, outputs)
+    ide_modules = struct(
+        names = modules,
+        command = spec.editor,
+        visible = outputs.info.visible.keys() if modules else [],
+    )
     if modules:
         subtargets = outputs.subtargets
         if outputs.gcno:
             notes = ctx.actions.write("gcno.list", cmd_args(outputs.gcno.values(), delimiter = "\n"), with_inputs = True)
             subtargets["gcno"] = [DefaultInfo(default_output = notes)]
-        providers = cxx_library_generate(ctx, "cxx_library", compiled_units = units, additional_subtargets = subtargets)
+        providers = cxx_library_generate(
+            ctx,
+            "cxx_library",
+            compiled_units = units,
+            additional_subtargets = subtargets,
+            ide_modules = ide_modules,
+        )
         providers.append(outputs.info)
         providers.append(ModuleObjectsInfo(objects = outputs.objects))
     else:
         providers = cxx_binary_generate(
             ctx,
             compiled_units = units,
+            ide_modules = ide_modules,
             additional_subtargets = outputs.subtargets,
             extra_link_args = [LinkArgs(flags = cmd_args(ctx.attrs.post_linker_flags))] if ctx.attrs.post_linker_flags else [],
         )

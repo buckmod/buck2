@@ -162,6 +162,7 @@ load(
     "cxx_attr_headers_list",
     "cxx_get_regular_cxx_headers_layout",
 )
+load(":ide.bzl", "cxx_ide_info")
 load(
     ":link.bzl",
     "cxx_link_shared_library",
@@ -253,6 +254,7 @@ def cxx_library_generate(
     rule_type: str,
     compiled_units: list[CxxCompiledUnit] = [],
     additional_subtargets: dict = {},
+    ide_modules: struct | None = None,
 ) -> list[Provider]:
     if ctx.attrs.can_be_asset and ctx.attrs.used_by_wrap_script:
         fail("Cannot use `can_be_asset` and `used_by_wrap_script` in the same rule")
@@ -302,7 +304,7 @@ def cxx_library_generate(
         expect_eligible_for_dedupe = getattr(ctx.attrs, "expect_eligible_for_dedupe", False),
     )
     output = cxx_library_parameterized(ctx, params)
-    return output.providers + graphql_providers(ctx)
+    return output.providers + graphql_providers(ctx) + [cxx_ide_info(ctx, output.cxx_compilationdb_info, ide_modules)]
 
 def cxx_exec_group_attrs():
     # Alternate execution-group toolchain for C/C++ compiles. The build
@@ -399,6 +401,7 @@ def cxx_binary_generate(
     compiled_units: list[CxxCompiledUnit] = [],
     additional_subtargets: dict = {},
     extra_link_args: list[LinkArgs] = [],
+    ide_modules: struct | None = None,
 ) -> list[Provider]:
     link_strategy = to_link_strategy(cxx_attr_link_style(ctx))
     link_group_info = get_link_group_info(
@@ -518,6 +521,7 @@ def cxx_binary_generate(
                 ),
                 RunInfo(args = cmd_args(output.binary, hidden = output.runtime_files)),
                 output.compilation_db,
+                cxx_ide_info(ctx, output.compilation_db, ide_modules),
                 output.xcode_data,
                 output.dist_info,
             ],
@@ -1036,6 +1040,7 @@ def prebuilt_cxx_library_impl(ctx: AnalysisContext) -> list[Provider]:
         inherited_pp_infos,
     )
     providers.append(propagated_preprocessor)
+    providers.append(cxx_ide_info(ctx))
 
     inherited_link = cxx_inherited_link_info(first_order_deps)
     inherited_exported_link = cxx_inherited_link_info(exported_first_order_deps)
@@ -1220,6 +1225,7 @@ def cxx_test_impl(ctx: AnalysisContext) -> list[Provider]:
             sub_targets = output.sub_targets,
         ),
         output.compilation_db,
+        cxx_ide_info(ctx, output.compilation_db),
         output.dist_info,
     ]
     if output.xcode_data:

@@ -24,6 +24,8 @@ _BATCH_COMPILATION_DATABASE = read_string("cxx", "batch_compilation_database", "
 # Provider that exposes the compilation database information
 CxxCompilationDbInfo = provider(
     fields = {
+        # The same source can have several entries with different per-file flags.
+        "commands": provider_field(list[CxxSrcCompileCommand], default = []),
         "info": provider_field(typing.Any, default = None),  # A map of the file (an `Artifact`) to its corresponding `CxxSrcCompileCommand`
         "platform": provider_field(typing.Any, default = None),  # platform for this compilation database
         "precompile_info": provider_field(typing.Any, default = {}),  # A map of the file (an `Artifact`) to its corresponding `CxxSrcPrecompileCommand`
@@ -38,6 +40,7 @@ def make_compilation_db_info(
     platform_info: CxxPlatformInfo,
 ) -> CxxCompilationDbInfo:
     return CxxCompilationDbInfo(
+        commands = src_compile_cmds,
         info = {compile_cmd.src: compile_cmd for compile_cmd in src_compile_cmds},
         precompile_info = {compile_cmd.src: compile_cmd for compile_cmd in precompile_cmds},
         platform = platform_info,

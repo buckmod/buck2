@@ -1,0 +1,158 @@
+"""Resolve C/C++ editor projects from configured targets or a file opened in the editor."""
+
+load("@prelude//utils:utils.bzl", "flatten")
+load(":ide.bzl", "CxxIdeInfo", "CxxIdeTargets")
+
+_DISCOVERY_RULES = "^(cxx_library|prebuilt_cxx_library|cxx_binary|cxx_test|cxx_module|cxx_module_binary|alias|configured_alias|_?transitioned)$"
+
+def _roots(ctx):
+    args = ctx.cli_args
+    if len([x for x in [args.targets, args.file, args.buildfile] if x]) != 1:
+        fail("Specify one of --targets, --file or --buildfile")
+    if args.targets:
+        return ctx.configured_targets(flatten(args.targets), modifiers = ctx.modifiers)
+
+    # A mixed-language package may need unrelated toolchains to configure
+    # its other targets. Filter before configuration, then recheck ownership
+    # after resolving select() and platform constraints.
+    query = ctx.uquery()
+    candidates = query.owner(args.file) if args.file else query.targets_in_buildfile(args.buildfile)
+    labels = query.kind(_DISCOVERY_RULES, candidates)
+    targets = ctx.configured_targets(labels, modifiers = ctx.modifiers)
+    if args.file:
+        return ctx.cquery().owner(args.file, targets)
+    return targets
+
+def _contexts(node):
+    # Keep per-source flags and repeated occurrences in their original order.
+    groups = {}
+    for entry in node.commands:
+        if entry.is_header:
+            continue
+        cc = entry.cxx_compile_cmd
+        key = cc.argsfile.file
+        if key not in groups:
+            args = node.modules.command if node.modules else cmd_args(cc.base_compile_cmd, cc.argsfile.args_without_file_prefix_args)
+            groups[key] = {"arguments": args, "compiler_type": cc.compiler_type, "units": []}
+        groups[key]["units"].append({
+            "arguments": ["-c", entry.src] if node.modules else cmd_args(entry.args),
+            "file": entry.src,
+        })
+    return groups.values()
+
+def _target(ctx, target, node, resolved):
+    modules = node.modules
+    imports = {}
+    exports = {}
+    if modules:
+        for dep in node.deps + node.exported_deps:
+            imports.update(resolved[str(dep)]["exports"])
+        # The planner chooses which names cross this boundary. Bind each
+        # visible name to its configured producer, including through aliases.
+        origins = imports | {name: str(node.label) for name in modules.names}
+        exports = {name: origins[name] for name in modules.visible}
+    files = [command.src for command in node.commands if not command.is_header] + node.headers + node.exported_headers + node.raw_headers
+    return {
+        "buildfile": ctx.fs.abs_path_unsafe(target.buildfile_path),
+        "contexts": _contexts(node),
+        "deps": [str(d) for d in node.deps],
+        "exported_deps": [str(d) for d in node.exported_deps],
+        "exported_headers": node.exported_headers,
+        "exports": exports,
+        "generated": [f for f in dedupe(files) if not f.is_source],
+        "headers": node.headers,
+        "imports": imports,
+        "label": str(node.label.raw_target()),
+        "modules": modules.names if modules else [],
+        "raw_headers": node.raw_headers,
+        "rule": target.rule_type.rsplit(":", 1)[-1],
+    }
+
+def _project(ctx):
+    roots = {}
+    graphs = []
+    actions = ctx.bxl_actions().actions
+    requested = _roots(ctx)
+    for label, result in ctx.analysis(requested).items():
+        info = result.providers().get(CxxIdeInfo)
+        if info:
+            roots[str(label)] = str(info.graph.value.label)
+            graphs.append(info.graph)
+    if not roots:
+        fail("No configured C/C++ targets found for the requested project")
+    graph = actions.tset(CxxIdeTargets, children = graphs)
+    nodes = list(graph.traverse(ordering = "postorder"))
+    targets = ctx.configured_targets([n.label for n in nodes])
+    by_label = {t.label: t for t in targets}
+    resolved = {}
+    for node in nodes:
+        resolved[str(node.label)] = _target(ctx, by_label[node.label], node, resolved)
+    # A dynamic generator can switch inputs when its selector changes. Watch
+    # the declared sources of all candidate branches in the target configuration.
+    query = ctx.cquery()
+    producers = dedupe([f.owner.configured_target() for target in resolved.values() for f in target["generated"] if f.owner != None])
+    tracked = targets + requested
+    codegen_inputs = []
+    if producers:
+        generators = query.deps(ctx.configured_targets(producers), filter = "target_deps()")
+        tracked = tracked + generators
+        codegen_inputs = sorted([ctx.fs.abs_path_unsafe(f) for f in query.inputs(generators) if not str(f).startswith("prelude//")])
+    buildfiles = query.allbuildfiles(tracked)
+    data = {
+        "buildfiles": sorted([ctx.fs.abs_path_unsafe(f) for f in buildfiles if not str(f).startswith("prelude//")]),
+        "codegen_inputs": codegen_inputs,
+        "directory": ctx.root(),
+        "roots": roots,
+        "targets": resolved,
+        "version": 1,
+    }
+    output = actions.declare_output("project.json", has_content_based_path = False)
+    inputs = actions.write_json(output, data, with_inputs = True, absolute = True)
+    if ctx.cli_args.materialize:
+        ctx.output.ensure_multiple(inputs)
+    ctx.output.print(ctx.output.ensure(output).abs_path())
+
+def _check(ctx):
+    args = ctx.cli_args
+    if args.targets and args.file and not args.buildfile:
+        # Resolve owners inside the configured graph so that a dependency
+        # behind a transition is checked with the flags of its consumer.
+        roots = ctx.configured_targets(flatten(args.targets), modifiers = ctx.modifiers)
+        query = ctx.cquery()
+        requested = query.owner(args.file, query.deps(roots, filter = "target_deps()"))
+    else:
+        requested = _roots(ctx)
+    diagnostics = {}
+    for label, result in ctx.analysis(requested).items():
+        providers = result.providers()
+        info = providers.get(CxxIdeInfo)
+        if not info or not any([not c.is_header for c in info.graph.value.commands]):
+            continue
+        if "check" not in providers[DefaultInfo].sub_targets:
+            fail("{} has no [check] subtarget".format(label))
+        outputs = providers[DefaultInfo].sub_targets["check"][DefaultInfo].default_outputs
+        diagnostics[str(label)] = [ctx.output.ensure(f).abs_path() for f in outputs]
+    if not diagnostics:
+        fail("No configured C/C++ translation units to check")
+    ctx.output.print_json({"diagnostics": diagnostics})
+
+_selection = {
+    "buildfile": cli_args.option(cli_args.string()),
+    "file": cli_args.option(cli_args.string()),
+    "targets": cli_args.list(cli_args.target_expr(), default = []),
+}
+
+project = bxl_main(
+    impl = _project,
+    doc = "Print the absolute path of a C/C++ IDE project for the selected build configuration.",
+    cli_args = _selection
+    | {
+        "materialize": cli_args.bool(default = True, doc = "Prepare source files, generated headers and command inputs for local analysis."),
+    },
+)
+
+check = bxl_main(
+    impl = _check,
+    doc = "Run the selected targets' native syntax checks and report failures.",
+    cli_args = _selection,
+)

@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Query the workspace's Buck2 for a C/C++ IDE project or compiler checks."""
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+
+def selection(request):
+    if not isinstance(request, dict) or len(request) != 1:
+        raise ValueError("Expected one of path, buildfile or targets")
+    key, value = next(iter(request.items()))
+    if key in ("path", "buildfile") and isinstance(value, str) and value:
+        return [
+            "--file" if key == "path" else "--buildfile",
+            str(Path(value).absolute()),
+        ]
+    if (
+        key == "targets"
+        and isinstance(value, list)
+        and value
+        and all(
+            isinstance(target, str) and target and not target.startswith("-")
+            for target in value
+        )
+    ):
+        return ["--targets", *value]
+    raise ValueError(
+        "Expected a source path, a buildfile path or a nonempty list of target labels"
+    )
+
+
+def query(args, request):
+    check = args.command == "check"
+    entry = "check" if check else "project"
+    command = [args.buck2, "bxl", f"prelude//cxx/ide.bxl:{entry}"]
+    for modifier in args.modifier:
+        command.extend(["-m", modifier])
+    command.extend(["--", *selection(request)])
+    if not check and args.metadata_only:
+        command.extend(["--materialize", "false"])
+    result = subprocess.run(command, check=False, capture_output=True, text=True)
+    if result.returncode:
+        raise ValueError(
+            result.stderr.strip() or f"Buck2 exited with {result.returncode}"
+        )
+    if result.stderr:
+        sys.stderr.write(result.stderr)
+    if check:
+        return json.loads(result.stdout)
+    return json.loads(Path(result.stdout.strip()).read_bytes())
+
+
+def emit(**event):
+    print(json.dumps(event, separators=(",", ":")), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--buck2", default="./buck2", help="Workspace Buck2 launcher")
+    parser.add_argument("-m", "--modifier", action="append", default=[])
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("develop", "develop-json", "check"):
+        sub = commands.add_parser(name)
+        if name != "check":
+            sub.add_argument(
+                "--metadata-only",
+                action="store_true",
+                help="Skip preparing editor inputs",
+            )
+        if name == "develop-json":
+            sub.add_argument(
+                "request", help='Discovery request, e.g. {"path":"src/main.cc"}'
+            )
+        else:
+            selector = sub.add_mutually_exclusive_group(required=True)
+            selector.add_argument("--file", dest="path")
+            selector.add_argument("--buildfile")
+            selector.add_argument("--targets", nargs="+")
+    args = parser.parse_args()
+    discover = args.command == "develop-json"
+    try:
+        if discover:
+            request = json.loads(args.request)
+            emit(kind="progress", message="Resolving C/C++ targets")
+        else:
+            request = {
+                k: v
+                for k, v in vars(args).items()
+                if k in ("path", "buildfile", "targets") and v
+            }
+        data = query(args, request)
+        if discover:
+            emit(kind="finished", project=data)
+        else:
+            print(json.dumps(data, indent=2))
+        return 0
+    except (OSError, ValueError) as error:
+        if discover:
+            emit(kind="error", error=str(error))
+        else:
+            print(error, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
