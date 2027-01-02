@@ -16,10 +16,18 @@ pub struct TargetPlatforms {
     /// The default target platform by package, for targets without a
     /// `default_target_platform`: space-separated entries of the form
     /// `target:<recursive pattern>-><platform target>`, the first matching
-    /// entry winning. Unset means such targets get no platform.
+    /// entry winning.
     #[setting(
         buckconfig_fallback = "parser.target_platform_detector_spec",
         overridable_in(CommandLine, HomeLocalSettings, RepoLocalSettings)
     )]
     detector_spec: Option<String>,
+
+    /// Platform label in the root cell's namespace for targets in any cell
+    /// that match no detector entry.
+    #[setting(
+        buckconfig_fallback = "parser.default_target_platform",
+        overridable_in(CommandLine, HomeLocalSettings, RepoLocalSettings)
+    )]
+    default_target_platform: Option<String>,
 }

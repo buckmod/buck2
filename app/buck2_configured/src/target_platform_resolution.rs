@@ -68,20 +68,16 @@ async fn get_target_platform_detector<'d>(
             let cell_alias_resolver = ctx.get_cell_alias_resolver(root_cell).await?;
 
             let root_config = ctx.get_legacy_root_config_on_dice().await?;
-            Ok(
-                match ctx
-                    .dice_settings::<TargetPlatforms>()
-                    .await?
-                    .detector_spec(&mut root_config.view(ctx))?
-                {
-                    None => TargetPlatformDetector::empty(),
-                    Some(spec) => TargetPlatformDetector::parse_spec(
-                        &spec,
-                        root_cell,
-                        &resolver,
-                        &cell_alias_resolver,
-                    )?,
-                },
+            let settings = ctx.dice_settings::<TargetPlatforms>().await?;
+            let mut config = root_config.view(ctx);
+            let spec = settings.detector_spec(&mut config)?;
+            let fallback = settings.default_target_platform(&mut config)?;
+            TargetPlatformDetector::parse_spec(
+                spec.as_deref().unwrap_or_default(),
+                fallback.as_deref(),
+                root_cell,
+                &resolver,
+                &cell_alias_resolver,
             )
         }
 
@@ -111,7 +107,6 @@ async fn get_default_platform(
     if let Some(target) = detector.detect(target) {
         return get_platform_configuration(ctx, target).await;
     }
-    // TODO(cjhopman): This needs to implement buck1's approach to determining target platform, it's currently missing the fallback to buckconfig parser.target_platform.
     Ok(ConfigurationData::unspecified())
 }
 

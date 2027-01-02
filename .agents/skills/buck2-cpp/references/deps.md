@@ -104,8 +104,9 @@ after changing either selection.
 If upstream has no usable BUCK target, define the library in `vendor/<library>/BUCK` and
 refer to it as `//vendor/<library>:<target>`. If other projects already depend on
 `api//:api`, set `api = vendor/api` in the root project's `[cells]` so everyone uses one
-label. Register a platform for `api` in `target_platform_detector_spec` to build or
-inspect it directly.
+label. Set `[parser] default_target_platform` in the root workspace so direct builds
+and queries of dependencies use the workspace platform. Use
+`target_platform_detector_spec` for package-specific overrides.
 
 | Input | Prelude rule | Source selection |
 | --- | --- | --- |

@@ -118,12 +118,47 @@ target_platform_detector_spec = target://...->prelude//platforms:default
             buck("targets", "pkg//:data", error="0" * 64)
             path.write_text(config)
             buck("build", "//:app")
+            verify_platforms(root, config, buck)
             (root / "BUCK").write_text('filegroup(name="app", srcs=["adapter//:direct"])\n')
             buck("targets", "//:app", error="unknown cell alias")
             verify_bindings(root, config, buck)
         finally:
             server.shutdown()
             buck("kill")
+
+
+def verify_platforms(root: Path, config: str, buck) -> None:
+    path = root / ".buckconfig"
+    (root / "platforms").mkdir()
+    (root / "platforms/BUCK").write_text(
+        """platform(name="fallback", constraint_values=[], visibility=["PUBLIC"])
+platform(name="explicit", constraint_values=[], visibility=["PUBLIC"])
+filegroup(name="own", srcs=[], default_target_platform=":explicit")
+"""
+    )
+    # The archive cannot see the root cell. The workspace resolves its fallback.
+    buck("cquery", "pkg//:data", error="(<unspecified>)")
+    path.write_text(config + "default_target_platform = //platforms:fallback\n")
+    assert "(root//platforms:fallback#" in buck("cquery", "pkg//:data")
+    assert "(prelude//platforms:default#" in buck("cquery", "//:app")
+    assert "(root//platforms:explicit#" in buck("cquery", "//platforms:own")
+    assert "(root//platforms:fallback#" in buck(
+        "cquery", "//platforms:own", "--target-platforms", "//platforms:fallback"
+    )
+    path.write_text(
+        config.split("target_platform_detector_spec")[0]
+        + "default_target_platform = prelude//platforms:default\n"
+    )
+    assert "(prelude//platforms:default#" in buck("cquery", "pkg//:data")
+    buck("build", "pkg//:data")
+    buck(
+        "cquery",
+        "pkg//:data",
+        "-c",
+        "parser.default_target_platform=//...",
+        error="Error parsing parser.default_target_platform",
+    )
+    path.write_text(config)
 
 
 def verify_bindings(root: Path, config: str, buck) -> None:
@@ -175,6 +210,11 @@ alias(name="selected", visibility=["PUBLIC"],
     selected = ("--bind", f"{key}=//switch:selected")
     vendor = ("-c", "test.backend=vendor")
     assert built(*selected) == "root"
+    direct = buck(
+        "cquery", f"deps({key})", *selected, *vendor,
+        "-c", "parser.default_target_platform=prelude//platforms:default",
+    )
+    assert "vendor//:lib (prelude//platforms:default#" in direct
     assert built(*selected, *vendor) == "vendor"
     assert built(*vendor) == "adapter"
     assert built(*selected) == "root"

@@ -8,11 +8,11 @@
  * above-listed licenses.
  */
 
-//! The target platform detector spec is used to define a mapping of `package-prefix` to `target platform target`.
-//! When performing "target platform resolution", if a target doesn't specify a `default_target_platform`, buck
-//! will fallback to the target platform detector to determine the default target platform for that target.
+//! The root cell maps package prefixes to target platforms. For targets without
+//! an explicit platform, the first matching entry wins. Unmatched targets in
+//! any cell use `parser.default_target_platform` when set.
 //!
-//! This is encoded in the buckconfig value `parser.target_platform_detector_spec` and has the format:
+//! The buckconfig value `parser.target_platform_detector_spec` has the format:
 //!   `kind1:matcher1->platform1 kind2:matcher2->platform2 ...`
 //!
 //! The only supported _kind_ currently is "target". The _platform_ must be a target literal that defines a configuration (for example,
@@ -55,20 +55,26 @@ enum DetectorSpecParseError {
 #[derive(Debug, Eq, PartialEq, Allocative, Pagable)]
 pub struct TargetPlatformDetector {
     detectors: Vec<(CellPath, TargetLabel)>,
+    fallback: Option<TargetLabel>,
 }
 
 impl TargetPlatformDetector {
-    pub fn empty() -> Self {
-        Self {
-            detectors: Vec::new(),
-        }
-    }
     pub fn parse_spec(
         spec: &str,
+        fallback: Option<&str>,
         cell_name: CellName,
         cell_resolver: &CellResolver,
         cell_alias_resolver: &CellAliasResolver,
     ) -> buck2_error::Result<Self> {
+        let platform = |target: &str| {
+            ParsedPattern::<TargetPatternExtra>::parse_precise(
+                target,
+                cell_name,
+                cell_resolver,
+                cell_alias_resolver,
+            )
+            .and_then(|x| x.as_target_label(target))
+        };
         let mut detectors = Vec::new();
         for value in spec.split_whitespace() {
             match value.split_once(':') {
@@ -93,14 +99,8 @@ impl TargetPlatformDetector {
                                     );
                                 }
                             };
-                        let target = ParsedPattern::<TargetPatternExtra>::parse_precise(
-                            target,
-                            cell_name,
-                            cell_resolver,
-                            cell_alias_resolver,
-                        )
-                        .and_then(|x| x.as_target_label(target))
-                        .buck_error_context("Error parsing target platform detector spec")?;
+                        let target = platform(target)
+                            .buck_error_context("Error parsing target platform detector spec")?;
                         detectors.push((matcher_package, target))
                     }
                     None => {
@@ -117,7 +117,14 @@ impl TargetPlatformDetector {
                 }
             }
         }
-        Ok(TargetPlatformDetector { detectors })
+        let fallback = fallback
+            .map(platform)
+            .transpose()
+            .buck_error_context("Error parsing parser.default_target_platform")?;
+        Ok(TargetPlatformDetector {
+            detectors,
+            fallback,
+        })
     }
 
     pub fn detect(&self, target: &TargetLabel) -> Option<&TargetLabel> {
@@ -128,7 +135,7 @@ impl TargetPlatformDetector {
                 return Some(platform);
             }
         }
-        None
+        self.fallback.as_ref()
     }
 }
 
@@ -163,6 +170,7 @@ mod tests {
         let check_fails = |spec: &str| {
             if TargetPlatformDetector::parse_spec(
                 spec,
+                None,
                 CellName::testing_new("root"),
                 &cell_resolver,
                 cell_alias_resolver,
@@ -176,6 +184,7 @@ mod tests {
         let check_good = |spec: &str| {
             TargetPlatformDetector::parse_spec(
                 spec,
+                None,
                 CellName::testing_new("root"),
                 &cell_resolver,
                 cell_alias_resolver,
@@ -226,6 +235,7 @@ mod tests {
 
         let detector = TargetPlatformDetector::parse_spec(
             "target://lib/...->//:p1 target://lib2/foo/...->//:p2 target:alias1//map/...->alias1//:alias",
+            None,
             CellName::testing_new("root"),
             &cell_resolver,
             cell_alias_resolver,
@@ -266,6 +276,24 @@ mod tests {
             detector.detect(&TargetLabel::testing_parse("cell1//map:xyz")),
             Some(&alias)
         );
+
+        let detector = TargetPlatformDetector::parse_spec(
+            "target://lib/...->//:p1",
+            Some("alias1//:alias"),
+            CellName::testing_new("root"),
+            &cell_resolver,
+            cell_alias_resolver,
+        )?;
+        assert_eq!(
+            detector.detect(&TargetLabel::testing_parse("root//lib:xyz")),
+            Some(&p1)
+        );
+        for label in ["cell1//lib:xyz", "root//:xyz"] {
+            assert_eq!(
+                detector.detect(&TargetLabel::testing_parse(label)),
+                Some(&alias)
+            );
+        }
 
         Ok(())
     }

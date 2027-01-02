@@ -365,6 +365,28 @@ configuration; the same key in another cell's `.buckconfig` is ignored.
 `[cell_aliases]`, `[buildfile]` and `[project] ignore` are read from each
 cell's own configuration.
 
+## [parser]
+
+A workspace can supply a target platform for every cell, including external
+dependencies queried directly. Buck2 resolves platform labels in the root
+cell's namespace.
+
+```ini
+[parser]
+  default_target_platform = prelude//platforms:default
+  target_platform_detector_spec = target://firmware/...->//platforms:arm
+```
+
+Buck2 uses the first applicable choice in this order:
+
+1. The command's `--target-platforms` option.
+2. The target's `default_target_platform` attribute.
+3. The first matching recursive pattern in `target_platform_detector_spec`.
+4. The workspace's `default_target_platform`.
+
+When none applies, the initial platform is `<unspecified>`. Configuration
+constructors apply modifiers to the selected platform.
+
 ## [alias]
 
 This section contains definitions of [build target](build_target.md) aliases.
