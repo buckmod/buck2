@@ -154,11 +154,13 @@ impl StreamingCommand for BxlCommand {
 
         let console = self.common_ops.console_opts.final_console();
 
+        let mut stdout = Vec::new();
         if success {
             if let Some(lock) = lock {
-                if let Err(e) = lock.install(&bytes.0) {
-                    return ExitResult::bail(e);
-                }
+                stdout = match lock.finish(bytes.0) {
+                    Ok(output) => output,
+                    Err(e) => return ExitResult::bail(e),
+                };
             }
             if ctx.verbosity.print_success_message() {
                 console.print_success("BXL SUCCEEDED")?;
@@ -172,7 +174,6 @@ impl StreamingCommand for BxlCommand {
         let response = result??;
 
         print_build_result(&console, &response.errors)?;
-        let mut stdout = Vec::new();
         if let Some(build_report) = response.serialized_build_report {
             stdout.extend(build_report.as_bytes());
             writeln!(&mut stdout)?;

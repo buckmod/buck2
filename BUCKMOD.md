@@ -92,6 +92,18 @@ no build actions and leaves the lock unchanged.
 
 ## Release records
 
+Run `./buckmod sync` after editing `MODULE.bzl`. The CLI starts with
+`buck2 mod resolve --report-missing`. If all records are available, Buck2
+installs the lock and leaves stdout empty. Otherwise it keeps the current
+lock and writes a JSON request such as `{"missing":["acme/log@1"]}`.
+Both outcomes return success. Other errors fail the command.
+
+The request lists the missing releases reachable through known records,
+including public requirements hidden by root overrides. Further transitive
+dependencies can appear when the requested records arrive. The CLI supplies
+one verified snapshot for the retry and checks the installed lock with
+`buck2 mod check`. Buck2 resolves the graph independently of Registry URLs.
+
 When a workspace needs an exact release that its locks do not supply,
 `buck2 mod resolve --records FILE` takes a project-relative JSON file.
 Each key contains a package identity and an exact version. Each value
@@ -246,4 +258,4 @@ chmod +x buck2
 
 Commit the executable `buck2` file. It pins the download URL, size and SHA-256
 of each archive. DotSlash caches the matching binary on first use. When
-upgrading, review any changes from `./buck2 mod resolve` with the launcher.
+upgrading, review any changes from `./buckmod sync` with the launcher.

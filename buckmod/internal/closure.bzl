@@ -16,7 +16,7 @@ def _key(name, pin):
     # Two incoming paths can legitimately require different commits of one name.
     return json.encode([name, {k: pin[k] for k in sorted(pin)}])
 
-def _closure(public, pool, release, limit):
+def _closure(public, pool, release, limit, missing = None):
     """Follow original edges even when workspace overrides change the build graph."""
     sources = {}
     releases = {}
@@ -38,7 +38,9 @@ def _closure(public, pool, release, limit):
                 row = release(key)
                 if row == None:
                     if "/" in name:
-                        fail("Incomplete public closure: missing " + key)
+                        if missing == None:
+                            fail("Incomplete public closure: missing " + key)
+                        missing[key] = True
                     continue
                 if "dev_deps" in row or "rename" in row:
                     fail("Unexpected public field in " + key)
@@ -126,8 +128,10 @@ def replay(text, inherited, imported):
 
     return struct(release = release, limit = len(result) + len(imported))
 
-def metadata(m, records, releases, selected):
-    rows, public = _closure(m.public, records.sources, releases.release, releases.limit)
+def metadata(m, records, releases, selected, missing = None):
+    rows, public = _closure(m.public, records.sources, releases.release, releases.limit, missing)
+    if missing:
+        return None
     projection = _MARK + json.encode({
         "schema": _SCHEMA,
         "name": m.name,

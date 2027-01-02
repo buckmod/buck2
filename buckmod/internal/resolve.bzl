@@ -45,7 +45,7 @@ def _source_error(m, owner, name, source):
         return "{} requests a local source for {}. Pin it in root overrides.".format(owner, name)
     return None
 
-def _expand(m, release, pending, nodes, lookup_source):
+def _expand(m, release, pending, nodes, lookup_source, missing):
     for _ in range(4096):
         if not pending:
             return None
@@ -89,7 +89,12 @@ def _expand(m, release, pending, nodes, lookup_source):
             else:
                 entry = release(label)
                 if entry == None:
-                    return "{} requires {}. Provide a source or import the exact release with mod resolve --records.".format(owner, label)
+                    if missing != None:
+                        missing[label] = True
+                        # A second request may already conflict before we know the dependencies.
+                        nodes[name] = struct(selected = selected, requests = [(owner, requested)])
+                        continue
+                    return "{} requires {}. Provide a source or run buckmod sync.".format(owner, label)
             error = check_entry(entry, path != None, source_deps = source != None)
             if error:
                 return label + ": " + error
@@ -161,7 +166,7 @@ def _bind(m, nodes):
         node.aliases.update(bindings)
     return bind_imports("root", m.deps | m.dev_deps, m.bootstrap)
 
-def resolve(m, releases = {}, source_records = None):
+def resolve(m, releases = {}, source_records = None, missing = None):
     """Track only the releases reached after applying the root selections."""
     error = check_root(m)
     if error:
@@ -181,9 +186,11 @@ def resolve(m, releases = {}, source_records = None):
 
     nodes = {}
     pending = _requests(m.name, m.deps) + _requests(m.name + " (dev)", m.dev_deps)
-    error = _expand(m, release, pending, nodes, lookup_source)
+    error = _expand(m, release, pending, nodes, lookup_source, missing)
     if error:
         return error
+    if missing:
+        return None
     error = _cycle(nodes)
     if error:
         return error

@@ -700,7 +700,7 @@ impl CommandKind {
             CommandKind::Mod(cmd) => match cmd.prepare(command_ctx.paths()?.project_root().root().as_ref()) {
                 Ok(Some(bxl)) => command_ctx.exec(bxl, matches.unwrap_subcommand(), events_ctx),
                 Ok(None) => ExitResult::success().with_stdout(
-                    b"Saved modules.lock.bak at the workspace root. Run buck2 mod resolve or import missing registry records with buckmod sync.\n".to_vec(),
+                    b"Saved modules.lock.bak at the workspace root. Run buckmod sync to regenerate the lock.\n".to_vec(),
                 ),
                 Err(e) => ExitResult::bail(e),
             },

@@ -5,7 +5,7 @@ load("//internal:lock.bzl", "cell_mismatch", "config_mismatch", "file_mismatch",
 load("//internal:resolve.bzl", _resolve = "resolve")
 
 _LOCK = "root//.buckconfig.d/modules.lock"
-_REPAIR = "Regenerate .buckconfig.d/modules.lock with buck2 mod resolve."
+_REPAIR = "Regenerate .buckconfig.d/modules.lock with buckmod sync."
 
 def _check(ctx, config, active, cells, existing):
     error = config_mismatch(config, active) or cell_mismatch(config, cells, ctx.root()) or file_mismatch(render(config) + "\n", existing)
@@ -22,10 +22,15 @@ def run(ctx, command, manifest, self_alias, active, cells, records, imported):
     def source(owner, pin):
         return lookup(records, owner, pin)
 
-    graph = _resolve(manifest, releases.release, source)
+    missing = {} if command == "resolve" and ctx.cli_args.report_missing else None
+    graph = _resolve(manifest, releases.release, source, missing)
     if type(graph) == "string":
         fail(graph)
-    header = metadata(manifest, records, releases, graph.releases)
+    # Public records follow the original dependency edges even under overrides.
+    header = metadata(manifest, records, releases, graph.releases if graph else {}, missing)
+    if missing:
+        ctx.output.print(json.encode({"missing": sorted(missing)}))
+        return
     config = sections(manifest, graph, self_alias, header)
     for name in config["cells"]:
         if name in cells and name not in active["cells"]:

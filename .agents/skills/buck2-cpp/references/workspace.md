@@ -38,7 +38,7 @@ The root owns `PACKAGE`, `buck/config.bzl`, `buck/toolchains` and `[bxl_aliases]
 It selects `rules_cpp_toolchain` and `cpp_devtools` as development dependencies.
 The bundled Prelude registers the C++ module rules. Build a locked checkout
 directly. After changing Git pins or `./buck2`, run
-`./buck2 mod resolve` and `./buck2 mod check`. Use the build's configuration
+`./buckmod sync` and `./buck2 mod check`. Use the build's configuration
 overrides for verification. Verify `./buck2 bxl compdb -- --help` after changing
 providers. The root selects the BXL entries from `cpp_devtools`. The
 toolchain independently supplies `bxl explain` through `cxx_rules`.

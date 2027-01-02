@@ -162,8 +162,15 @@ source = bxl_main(impl = _source, cli_args = {})
     buck("bxl", "//probe.bxl:source", error="Only the bundled resolver")
     manifest = root / "MODULE.bzl"
     lock = root / ".buckconfig.d/modules.lock"
+    report = ("mod", "resolve", "--report-missing")
+    manifest.write_text(
+        'module("app", deps={"lib":"org/lib@1"}, dev_deps={"tool":"org/tool@2"}, '
+        'overrides={"org/lib":"3"})\n'
+    )
+    assert json.loads(buck(*report)) == {"missing": ["org/lib@1", "org/lib@3", "org/tool@2"]}
+    assert not lock.exists()
     manifest.write_text('module("sample")\n')
-    buck("mod", "resolve", cwd=subdir)
+    assert buck(*report, cwd=subdir) == ""
     initial = lock.read_bytes()
     assert buck("bxl", "buckmod//mod.bxl:resolve").encode() == initial
     inode = lock.stat().st_ino
@@ -178,6 +185,9 @@ source = bxl_main(impl = _source, cli_args = {})
         os.close(fd)
 
     manifest.write_text('module("app", deps={"wire":"acme/lib@1"})\n')
+    assert json.loads(buck(*report)) == {"missing": ["acme/lib@1"]}
+    buck("mod", "resolve", error="requires acme/lib@1")
+    assert lock.stat().st_ino == inode and lock.read_bytes() == initial
     (root / "records.json").write_text(
         '{"acme/lib@1":{"git":"https://example.org/lib.git","commit":"'
         + "a" * 40
@@ -193,6 +203,12 @@ source = bxl_main(impl = _source, cli_args = {})
     buck("mod", "check")
     installed = lock.read_bytes()
     assert b"wire=acme.lib" in installed
+    assert buck(*report) == ""
+    manifest.write_text(
+        'module("app", deps={"wire":"acme/lib@2"}, overrides={"acme/lib":"1"})\n'
+    )
+    assert json.loads(buck(*report)) == {"missing": ["acme/lib@2"]}
+    assert lock.read_bytes() == installed
     manifest.write_text('module("app", deps={"wire":"acme/lib@1", "acme.lib":"1"})\n')
     flat = {"git": "https://example.org/flat.git", "commit": "b" * 40}
     (root / "records.json").write_text(json.dumps({"acme.lib@1": flat}))

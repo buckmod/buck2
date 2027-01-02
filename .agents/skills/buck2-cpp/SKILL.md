@@ -31,8 +31,8 @@ Check `MODULE.bzl` and the committed `.buckconfig.d/modules.lock`.
 The root loads `rules_cpp_toolchain` and
 `cpp_devtools` as development dependencies. Prelude supplies the module rules.
 Build a locked checkout directly with the project launcher. Regenerate
-the lock with `./buck2 mod resolve` after changing Git pins or `./buck2`.
-Import missing registry records with `./buckmod sync`. Use `./buck2 mod check`
+the lock with `./buckmod sync` after changing dependencies or `./buck2`.
+Only missing release records require a registry snapshot. Use `./buck2 mod check`
 to verify the committed file and effective mappings before building in CI.
 Inspect `./buck2 mod explain cxx_rules` for rule selection and
 `./buck2 bxl explain -- --target root//app:app` for compiler settings.

@@ -32,8 +32,8 @@ def locked_graph(m, graph, mappings):
 
 def read_graph(ctx):
     if not ctx.fs.exists(_LOCK):
-        fail("Missing .buckconfig.d/modules.lock. Run buck2 mod resolve.")
+        fail("Missing .buckconfig.d/modules.lock. Run buckmod sync.")
     lines = ctx.fs.read_text(_LOCK).split("\n", 4)
     if len(lines) < 4 or not lines[3].startswith(_MARK):
-        fail("Missing locked graph. Run buck2 mod resolve.")
+        fail("Missing locked graph. Run buckmod sync.")
     return json.decode(lines[3][len(_MARK):])

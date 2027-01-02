@@ -35,6 +35,7 @@ def _command(command):
     args = {}
     if command == "resolve":
         args = {"records": cli_args.string(default = "")}
+        args["report-missing"] = cli_args.bool(default = False)
     return bxl_main(impl = impl, cli_args = args)
 
 resolve = _command("resolve")

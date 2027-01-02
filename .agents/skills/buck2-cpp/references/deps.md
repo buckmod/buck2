@@ -62,7 +62,7 @@ appropriate `visibility` and guard development targets with
 
 In the consuming project's `MODULE.bzl`, add a `git(...)` entry under
 `calc` in `deps`. Pin the full commit.
-Keep aliases on the left of the dependency dictionary. Run `./buck2 mod resolve` and `./buck2 mod check`.
+Keep aliases on the left of the dependency dictionary. Run `./buckmod sync` and `./buck2 mod check`.
 Build a real importer using `deps = ["calc//math:math"]` and `import math;`.
 The lock check verifies mappings. Only loading the library's packages tests
 whether they declare every cell used by their Starlark files.

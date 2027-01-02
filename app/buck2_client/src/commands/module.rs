@@ -45,6 +45,9 @@ struct Import {
     /// Project-relative JSON file with additional exact release records.
     #[arg(long)]
     records: Option<String>,
+    /// On missing releases, print {"missing":["package@version", ...]} and leave the lock untouched.
+    #[arg(long)]
+    report_missing: bool,
     #[command(flatten)]
     config: Options,
 }
@@ -136,7 +139,10 @@ impl ModCommand {
                 return Ok(None);
             }
             Action::Resolve(i) => {
-                invocation = Invocation::Resolve(Box::new(Lock::open(root, i.records.as_deref())?));
+                invocation = Invocation::Resolve(Box::new(Lock::open(root, &i)?));
+                if i.report_missing {
+                    args.extend(["--report-missing".into(), "true".into()]);
+                }
                 if let Some(path) = i.records {
                     args.extend(["--records".into(), path]);
                 }
@@ -241,6 +247,7 @@ pub(super) struct Lock {
     _guard: File,
     original: Option<Vec<u8>>,
     inputs: Vec<Input>,
+    report_missing: bool,
 }
 
 impl std::fmt::Debug for Lock {
@@ -252,10 +259,10 @@ impl std::fmt::Debug for Lock {
 }
 
 impl Lock {
-    fn open(root: &Path, records: Option<&str>) -> io::Result<Self> {
+    fn open(root: &Path, import: &Import) -> io::Result<Self> {
         let guard = writer(root)?;
         let mut inputs = vec![Input::read(root, "MODULE.bzl")?];
-        if let Some(path) = records {
+        if let Some(path) = import.records.as_deref() {
             inputs.push(Input::read(root, path)?);
         }
         Ok(Self {
@@ -263,6 +270,7 @@ impl Lock {
             _guard: guard,
             original: existing(root)?,
             inputs,
+            report_missing: import.report_missing,
         })
     }
 
@@ -281,10 +289,19 @@ impl Lock {
         Ok(())
     }
 
-    pub(super) fn install(self, data: &[u8]) -> io::Result<()> {
-        if data.is_empty() {
-            return Err(invalid("Empty module lock"));
+    pub(super) fn finish(self, data: Vec<u8>) -> io::Result<Vec<u8>> {
+        if self.report_missing && data.starts_with(b"{") {
+            self.verify()?;
+            return Ok(data);
         }
+        if !data.starts_with(b"#") {
+            return Err(invalid("Expected a generated module lock"));
+        }
+        self.install(&data)?;
+        Ok(Vec::new())
+    }
+
+    fn install(self, data: &[u8]) -> io::Result<()> {
         if self.original.as_deref() == Some(data) {
             return self.verify();
         }
