@@ -46,7 +46,7 @@ Test [external consumption](deps.md#consume-a-module-library-from-another-reposi
 from another workspace when a library exposes public targets.
 
 For pinned Linux SDKs, install the [optional clangup adapter](https://github.com/buckmod/buck2-cpp-starter/tree/main/examples/clangup)
-and switch the `compiler_inputs` load in `buck/rules.bzl`.
+by copying its `buck/` files over the workspace adapter. Keep `buck/sdk.bzl` limited to profile data.
 Review [project SDK profiles](https://github.com/buckmod/buckmod/blob/main/docs/workspaces.md#build-for-linux-with-a-pinned-sdk).
 Use the Buckmod skill for changes to resolution and cell mappings.
 
@@ -172,7 +172,8 @@ cxx_module_binary(
 
 Use the [configuration model](https://github.com/buckmod/rules_cpp_toolchain/blob/main/README.md#configuration-model)
 to distinguish a project preset from the effective configuration of a
-target. Customize starter presets in the root `PACKAGE`.
+target. Set constraint defaults in `project_settings` in `buck/rules.bzl`.
+Register preset aliases in the root `PACKAGE`.
 
 ```python
 load("//buck:config.bzl", "cpp_config")
@@ -180,7 +181,6 @@ load("//buck:sdk.bzl", "SDK")
 
 cpp_config(
     targets = SDK.get("targets", {}),
-    defaults = ["debug"],
     aliases = {
         "production": ["release", "no_rtti"],
         "ci": ["debug", "asan"],
@@ -214,8 +214,8 @@ built-in aliases and fully qualified constraint labels.
 - Prelude selects ordinary library objects according to link requirements.
   Clang module producers use PIC consistently within a configuration.
   GCC uses libstdc++, BFD and libgcc.
-- The starter selects C++23. Set `standard = "20"` or `standard = "26"`
-  in the project's `cpp_toolchains` call.
+- The starter selects C++23. Pass `-d cxx_standard=20` to Copier to choose
+  C++20 or change `[cxx] standard` in `.buckconfig` after rendering.
   On Linux, Clang's `llvm_runtime`
   combines libc++, LLD, compiler-rt and automatic unwinder selection.
   `system_runtime` switches several

@@ -131,7 +131,9 @@ read a single artifact path in a script.
 | Prepare editor inputs for one file | `./buck2 bxl prepare -- --target root//app:app --file main.cc` |
 | Export commands for one target | `./buck2 build '//app:app[compilation-database]' -m release --show-full-simple-output` |
 | Export the configured graph for clangd | `./buck2 bxl compdb -m release -- --target root//app:app` |
-| Export sources for clice | `./buck2 bxl compdb -m debug -- --target root//app:app --source-only true` |
+| Query a file's Buck2 project for clice | `./buck2 bxl ide -- --file "$PWD/app/main.cc"` |
+| Check the owning targets | `./buck2 bxl ide_check -- --file "$PWD/app/main.cc"` |
+| Export a source-only compilation database | `./buck2 bxl compdb -m debug -- --target root//app:app --source-only true` |
 | Inspect scan results and BMI decisions | `./buck2 build '//math:math[plan]' --show-output` |
 
 Use the [BXL results](references/tools.md#buckmod-developer-tools) for
