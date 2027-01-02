@@ -1,25 +1,19 @@
 # Buck2 for Buckmod workspaces
 
-Build the `buckmod` branch with the Rust toolchain pinned in this checkout.
-The binary includes both [Prelude](prelude) and the [Buckmod resolver](buckmod).
-A single Git revision identifies the client, the resolver and all native rules.
+The Buck2 binary includes both [Prelude](prelude) and the [Buckmod resolver](buckmod).
+Build the client and run the Linux regression suites from the repository root.
 
 ```sh
-cargo build --locked --bin buck2
-export BUCK2="$PWD/target/debug/buck2"
-python3 tools/buckmod/verify.py "$BUCK2"
-python3 tools/buckmod/verify_commands.py "$BUCK2"
-python3 tools/buckmod/verify_ide.py "$BUCK2"
-RUSTUP_TOOLCHAIN=stable python3 tools/buckmod/verify_rust.py "$BUCK2"
-python3 tools/buckmod/test_stdlib.py
-python3 tools/buckmod/modules.py
-python3 tools/buckmod/modules.py -c smoke.compiler=gcc
+python3 tools/buckmod/regression.py
 ```
 
-The module tests use Linux, Python 3 and either Clang with clang-scan-deps
-and libc++ or GCC with libstdc++. Install the standard library module
-sources for each compiler. Use `-c smoke.prefix=/path/to/compiler` when
-the compiler and its tools live outside `/usr`.
+Use Python 3.11 or newer, rustup with stable Rust and the toolchain in
+`rust-toolchain.toml`, and both C++ toolchains. The module tests use
+Clang with clang-scan-deps, LLD, LLVM and libc++, GCC with libstdc++,
+and GNU binutils. Install the standard library module sources for both
+compilers. The [regression workflow](.github/workflows/buckmod-regression.yml)
+lists the Fedora packages and runs the same command on pushes to
+`buckmod` and dated branches, pull requests and manual dispatches.
 
 ## Workspace boundaries
 
@@ -199,10 +193,34 @@ client, the bundled resolver and Prelude separate.
 Edit the resolver in [`buckmod/`](buckmod). [The native command](app/buck2_client/src/commands/module.rs)
 invokes [`mod.bxl`](buckmod/mod.bxl). The [bundle build](app/buck2_external_cells_bundled/build.rs)
 tracks that directory, so rebuild the executable after editing Starlark.
-Run the commands at the top of this guide against the rebuilt binary.
-[Command verification](tools/buckmod/verify_commands.py) runs the
-[resolver tests](tools/buckmod/resolve.bxl) against its bundled cell.
-The release workflow runs this check on each platform before packaging.
+The [regression runner](tools/buckmod/regression.py) builds the binary
+once for all selected integration tests. Use `--buck2` to test a specific
+binary and repeat `--suite` to select groups. Each integration test starts
+a temporary workspace with its own Buck2 daemon.
+
+| Suite | What it checks |
+| --- | --- |
+| `unit` | Rust libraries for cells and rule declarations, standard module manifests and the release launcher |
+| `cells` | Offline archive reuse, alias invalidation, configured bindings and visibility |
+| `commands` | BXL aliases and file tracking, [resolver tests](tools/buckmod/resolve.bxl), lock compatibility and module commands |
+| `cpp` | Local and Git dependencies, module visibility, incremental compilation, debug inputs, coverage and ThinLTO |
+| `ide` | Configured projects, generator inputs, dynamic output selection and syntax checks |
+| `rust` | Stable, bundled and nightly Rust linking, including the stable compiler arguments and environment |
+| `clice` | Optional LSP session covering generated symbols, open document diagnostics and header saves |
+
+The default run includes the first six suites. Supply `--clice` or set
+`CLICE_EXECUTABLE` to include a clice build with native Buck2 support.
+With explicit suite selection, include `--suite clice` to run that session.
+
+```sh
+python3 tools/buckmod/regression.py --suite cells --suite commands
+python3 tools/buckmod/regression.py --buck2 target/debug/buck2 --suite ide --suite clice --clice /path/to/clice
+```
+
+For a compiler installed outside `/usr`, run the module test directly with
+`BUCK2=/path/to/buck2 python3 tools/buckmod/modules.py -c smoke.prefix=/path/to/compiler`.
+Add `-c smoke.compiler=gcc` for GCC. The release workflow runs a smaller
+set of checks on each target platform before packaging.
 
 ## Publish and install a release
 

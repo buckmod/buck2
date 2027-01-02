@@ -1,0 +1,46 @@
+name: Buckmod regression
+
+on:
+  push:
+    branches:
+      - buckmod
+      - '20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: buckmod-regression-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    container: fedora:45
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - name: Install build tools and C++ standard module sources
+        run: |
+          dnf install -y git python3 rustup cmake make perl pkgconf-pkg-config \
+            openssl-devel protobuf3-compiler binutils gcc-c++ libstdc++-devel \
+            clang llvm lld libcxx-devel libcxxabi-devel libunwind-devel tar gzip zstd
+          dnf clean all
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          persist-credentials: false
+      - name: Install stable Rust and the pinned Buck2 toolchain
+        shell: bash
+        run: |
+          rustup-init -y --no-modify-path --profile minimal --default-toolchain stable
+          export PATH="$HOME/.cargo/bin:$PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "${channel:?}" --profile minimal --no-self-update
+      - name: Build Buck2 and run the regression suites
+        run: python3 tools/buckmod/regression.py

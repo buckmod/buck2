@@ -14,11 +14,10 @@ before updating the launcher.
    into `CxxCompiledUnit`. Check that the native constructors carry its
    diagnostics, debug inputs, coverage notes and object format into
    archive, strip and link actions. Verify shared and static outputs together.
-3. Exercise the [fork tests](https://github.com/buckmod/buck2/tree/buckmod/tools/buckmod)
-   with Clang and GCC. Check object-only requests, link diamonds, standard
-   module isolation and incremental changes to implementation bodies.
-4. Run [consumer checks](../../../BUCKMOD.md#buck2-for-buckmod-workspaces), then test
-   developer queries and a Git consumer in an independent starter project.
+3. Run the [regression suites](../../../BUCKMOD.md#maintain-the-branch) with
+   `python3 tools/buckmod/regression.py`. Include `--clice /path/to/clice`
+   to verify workspace refresh and save diagnostics in a live editor session.
+4. Test developer queries and a Git consumer in an independent starter project.
    Select a compiler in that root and verify that imported packages use it.
 
 When changing the project launcher, regenerate and review the workspace lock.

@@ -2,10 +2,11 @@
 
 ## Regression graphs
 
-Run `python3 tools/buckmod/modules.py -c smoke.compiler=clang` in
-[the fork](https://github.com/buckmod/buck2/tree/buckmod) and repeat with
-`smoke.compiler=gcc`. The tests require the standard module sources
-for each compiler.
+Run `python3 tools/buckmod/regression.py --suite cpp` in the
+[fork](../../../BUCKMOD.md#maintain-the-branch). The suite builds Buck2
+and exercises Clang and GCC with their standard library module sources.
+It also builds a consumer against a local producer, edits the interface
+and switches to a pinned Git revision of the same producer.
 
 The link fixture shares a base module through a re-export and a private
 edge. A private native archive belongs to the base library. The executable
